@@ -43,9 +43,9 @@ function setup() {
   const an = ss.getSheetByName('Nokta Analizi') || ss.insertSheet('Nokta Analizi');
   an.clear();
   an.getRange('A1').setValue('Nokta bazında istatistik (Olcumler sayfasından otomatik)').setFontWeight('bold').setFontSize(12);
-  an.getRange('A3').setFormula('=IFERROR(QUERY(Olcumler!A:S,"select D, H, I, count(J), avg(J), min(J), max(J) where J is not null group by D, H, I order by D, H label D \'Parça\', H \'Nokta\', I \'Nokta adı\', count(J) \'Ölçüm\', avg(J) \'Ortalama\', min(J) \'En düşük\', max(J) \'En yüksek\'",1),"Henüz veri yok")');
+  formula_(an.getRange('A3'), '=IFERROR(QUERY(Olcumler!A:S,"select D, H, I, count(J), avg(J), min(J), max(J) where J is not null group by D, H, I order by D, H label D \'Parça\', H \'Nokta\', I \'Nokta adı\', count(J) \'Ölçüm\', avg(J) \'Ortalama\', min(J) \'En düşük\', max(J) \'En yüksek\'",1),"Henüz veri yok")');
   an.getRange('J1').setValue('Sonuç dağılımı (nokta başına)').setFontWeight('bold');
-  an.getRange('J3').setFormula('=IFERROR(QUERY(Olcumler!A:S,"select D, H, count(J) where J is not null group by D, H pivot O label D \'Parça\', H \'Nokta\'",1),"")');
+  formula_(an.getRange('J3'), '=IFERROR(QUERY(Olcumler!A:S,"select D, H, count(J) where J is not null group by D, H pivot O label D \'Parça\', H \'Nokta\'",1),"")');
   an.getRange('E:G').setNumberFormat('0.00');
   root_(); sub_('Raporlar'); sub_('Parcalar');
   ['Sayfa1', 'Sheet1'].forEach(n => { const s = ss.getSheetByName(n); if (s && ss.getSheets().length > 1 && s.getLastRow() === 0) ss.deleteSheet(s); });
@@ -135,6 +135,14 @@ function listParts_() {
 }
 
 // ---------- yardımcılar ----------
+// setFormula, e-tablonun yerel ayarındaki ayırıcıyı bekler (Türkiye: ';'): virgüllü hâli ayrıştırılamazsa
+// tırnak dışındaki virgülleri ';' yapıp yeniden yazar.
+function formula_(range, f) {
+  range.setFormula(f);
+  SpreadsheetApp.flush();
+  if (range.getDisplayValue() === '#ERROR!') range.setFormula(semicolons_(f));
+}
+const semicolons_ = f => f.replace(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/g, ';');
 function sheet_(name, headers) {
   const ss = SpreadsheetApp.getActive();
   const sh = ss.getSheetByName(name) || ss.insertSheet(name);

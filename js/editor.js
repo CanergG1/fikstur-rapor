@@ -13,7 +13,7 @@ let parts = await loadParts();
 let part = null, sel = null, addMode = false, msg = '';
 
 const persist = async (text = 'Kaydedildi') => { part.updatedAt = new Date().toISOString(); await savePart(part); parts[part.partNo] = { ...part, _source: 'cihaz' }; msg = text; };
-const renumber = () => part.points.forEach((p, i) => (p.id = i + 1));
+const renumber = () => part.points.forEach((p, i) => { p.id = i + 1; p.label = `Nokta ${i + 1}`; });
 const unapprove = () => { part.approvedBy = ''; part.approvedAt = ''; };
 
 // Paket: { part, report? } ya da sadece part. Bağlantıyla gelirse #ice-aktar=<deflate-raw + base64url>
@@ -50,7 +50,7 @@ async function router() {
 window.addEventListener('hashchange', router);
 
 function list() {
-  el.innerHTML = `<section class="card"><div class="row"><h2>Parçalar</h2><a class="btn" href="#yeni">+ Yeni parça</a></div>
+  el.innerHTML = `<section class="card"><div class="row"><h2>Parçalar</h2><a class="btn" href="#yeni">+ Yeni ölçüm oluştur</a></div>
     ${Object.values(parts).map(p => `<div class="row"><a href="#${encodeURIComponent(p.partNo)}"><b>${esc(p.name)}</b> <small>${esc(p.partNo)}</small></a>
       <small>${p.points.length} nokta · ${p.approvedBy ? '✔ onaylı' : '<span class="warn">onaysız</span>'}</small></div>`).join('') || '<p>Henüz parça yok.</p>'}
     </section>
@@ -62,15 +62,17 @@ function list() {
 }
 
 function newForm() {
-  el.innerHTML = `<section class="card"><h2>Yeni parça</h2>
-    <label>Parça no *<input id="no" required></label>
-    <label>Parça adı *<input id="name" placeholder="ör. Ön cam"></label>
+  el.innerHTML = `<section class="card"><h2>Yeni ölçüm</h2>
+    <label>Teknik resim no *<input id="no" required></label>
+    <label>Mamul adı *<input id="name" placeholder="ör. Ön cam"></label>
     <label>Müşteri<input id="cust"></label>
     <label>Rapordaki cam adedi<input id="cnt" type="number" value="10" min="1" max="30"></label>
-    <button class="primary block big" id="create" data-how="trace">Teknik resimden çizim oluştur →</button>
-    <small class="muted">AutoCAD DXF dosyası veya teknik resim fotoğrafı ile.</small>
-    <label class="ghost block">Fotoğrafı olduğu gibi arka plan yap<input id="img" type="file" accept="image/*" hidden></label>
-    <button class="link block" id="blank">Boş şablonla başla</button>
+    <h3>Çizim nasıl olsun?</h3>
+    <div class="choices">
+      <button class="choice" id="create"><b>Teknik resimden çizim oluştur</b><small>Resmin fotoğrafında camın köşelerine dokunursunuz; temiz çizim çıkar.</small></button>
+      <label class="choice"><b>Fotoğrafı olduğu gibi arka plan yap</b><small>Camın veya resmin fotoğrafı doğrudan kullanılır.</small><input id="img" type="file" accept="image/*" hidden></label>
+      <button class="choice" id="blank"><b>Boş şablon</b><small>Basit bir cam şekli; noktaları üzerine koyarsınız.</small></button>
+    </div>
     <a href="#">Vazgeç</a></section>`;
   const create = async how => {
     const partNo = el.querySelector('#no').value.trim(), name = el.querySelector('#name').value.trim();
@@ -117,10 +119,10 @@ function render() {
         <button id="approve" class="primary">${part.approvedBy ? '✔ ' + esc(part.approvedBy) + ' ' + esc(part.approvedAt) : 'Nokta setini onayla'}</button>
       </div>
       <small>${addMode ? 'Her dokunuş yeni nokta ekler. Bitince butona tekrar basın.' : 'Noktaya dokun: düzenle · Sürükle: taşı · Basılı tut: sil'}</small>
-      <span class="ok-msg">${esc(msg)}</span></section>
+      <span class="ok-msg">${esc(msg)}</span>
+      ${part.approvedBy ? `<a class="btn block big" href="index.html#/basla/${encodeURIComponent(part.partNo)}">Ölçüme başla →</a>` : ''}</section>
     <section class="card" id="dw"></section>
     ${sp ? `<section class="card ptedit"><div class="row"><h2>Nokta ${sp.id}</h2><button class="link" id="close">Kapat</button></div>
-      <label>Ad<input data-k="label" value="${esc(sp.label)}"></label>
       <label>Tip<select data-k="type">${TYPES.map(([v, t]) => `<option value="${v}" ${v === sp.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <div class="grid3">
         <label>Kabul −<input data-k="tolMinus" type="number" step="0.5" value="${sp.tolMinus}"></label>
@@ -131,8 +133,8 @@ function render() {
       <label>Ölçüm yöntemi / not<input data-k="method" value="${esc(sp.method || '')}"></label>
       <div class="row"><button class="link" id="up">◀ Sırayı öne al</button><button class="link" id="down">Sırayı geri al ▶</button>
         <button class="link danger" id="rm">Noktayı sil</button></div></section>` : ''}
-    <section class="card scroll"><table class="grid"><thead><tr><th>No</th><th>Ad</th><th>Kabul</th><th>Şartlı</th><th aria-label="Sil"></th></tr></thead>
-      <tbody>${part.points.map(p => `<tr data-sel="${p.id}" class="${p.id === sel ? 'selrow' : ''}"><td>${p.id}</td><td class="lbl">${esc(p.label)}</td>
+    <section class="card scroll"><table class="grid"><thead><tr><th>No</th><th>Kabul</th><th>Şartlı</th><th aria-label="Sil"></th></tr></thead>
+      <tbody>${part.points.map(p => `<tr data-sel="${p.id}" class="${p.id === sel ? 'selrow' : ''}"><td>${p.id}</td>
         <td>${p.tolMinus} / +${p.tolPlus}</td><td>${p.condMinus ?? '-'} / +${p.condPlus ?? '-'}</td><td class="delc"><button class="del" data-del="${p.id}" aria-label="Nokta ${p.id} sil">−</button></td></tr>`).join('')}</tbody></table></section>
     <section class="card row">
       <button id="trace" class="primary">Teknik resimden çizim</button>
@@ -141,7 +143,7 @@ function render() {
       <button class="link danger" id="del">Parçayı cihazdan sil</button></section>`;
 
   el.querySelector('#dw').append(renderDrawing(part, {
-    draggable: true, current: sel,
+    draggable: true, loupe: true, current: sel,
     onTap: id => { if (!addMode) { sel = id; msg = ''; render(); } },
     onMove: async () => { unapprove(); await persist(); render(); },
     onLongPress: id => { if (!addMode) removePoint(id); },

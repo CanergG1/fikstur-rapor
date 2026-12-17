@@ -43,16 +43,20 @@ Aynı rapor tekrar gönderilirse eski satırları silinip yenileri yazılır, ka
 Kodu güncellerseniz: Dağıt → Dağıtımları yönet → düzenle → Sürüm: **Yeni sürüm** (adres değişmez).
 Ek güvenlik için `Code.gs` içindeki `API_KEY` alanına bir şifre yazıp aynısını Ayarlar'daki "Erişim anahtarı" alanına girebilirsiniz.
 
-## Teknik resimden çizim (Nokta editörü)
+## Yeni ölçüm ve çizim (Nokta editörü)
 
-Yeni parçada **Teknik resimden çizim oluştur** düğmesi iki yol sunar:
+**+ Yeni ölçüm oluştur** → teknik resim no ve mamul adı girilir. Ardından üç yoldan biri seçilir: teknik resimden çizim, fotoğrafı olduğu gibi arka plan yapmak ya da boş şablon.
 
-- **Teknik resim fotoğrafı:** Kağıt otomatik düzleştirilir. Camın **dış** köşelerine sırayla dokunursunuz. Parmağın üstünde bir büyüteç çıkar; nokta en yakın çizgi köşesine kendiliğinden oturur (🧲 Yapışma). Köşeleri sürükleyerek düzeltir, basılı tutarak silersiniz. Kenarın üstüne dokunursanız araya köşe eklenir. Cam eni ve boyu girilirse çizimin oranı bu ölçülere göre düzeltilir. "Otomatik öneri" yalnızca başlangıç içindir; serigrafi çizgisini yakalayabilir.
-- **DXF dosyası** (varsa): çizgiler birebir okunur.
+**Teknik resimden çizim:** Teknik resmin fotoğrafı seçilir ve kağıt otomatik düzleştirilir. Ardından camın **dış** köşelerine sırayla dokunulur.
+- **Büyüteç:** parmağın üstünde çıkar, dokunulan yeri gösterir.
+- **🧲 Yapışma:** nokta en yakın çizgi köşesine oturur.
+- **Yakınlaştırma:** iki parmakla ya da ＋/－ düğmeleriyle yakınlaştırılır, iki parmakla kaydırılır.
+- **Düzeltme:** köşe sürüklenir, basılı tutulursa silinir.
+- **Ölçek:** cam eni ve boyu girilirse çizim bu ölçülere göre ölçeklenir.
 
-İsterseniz köşe ve kenar ortalarına başlangıç noktaları önerilir. Fotoğraf hiçbir sunucuya gönderilmez; işlem tamamen telefonda yapılır. OpenCV yaklaşık 10 MB'tır ve ilk kullanımda bir kez iner.
+Fotoğraf hiçbir sunucuya gönderilmez. OpenCV (yaklaşık 10 MB) ilk kullanımda bir kez iner.
 
-Nokta silmenin iki yolu var: noktayı **basılı tutmak** veya listedeki kırmızı **−** düğmesi.
+Çizim oluşunca noktalar elle eklenir; eklerken ve taşırken de büyüteç çıkar. Nokta silmek için noktaya basılı tutulur ya da listedeki kırmızı **−** kullanılır. Onaydan sonra **Ölçüme başla** düğmesi bu parça için yeni bir rapor açar.
 
 ## Gizlilik
 Bu depo herkese açıktır ve sadece uygulama kodunu içerir. Parça çizimleri, iş emirleri, ölçümler ve fotoğraflar telefonda (IndexedDB) ve sizin Google hesabınızda tutulur.

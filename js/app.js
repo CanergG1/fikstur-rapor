@@ -140,7 +140,7 @@ async function home() {
         <div class="pact"><button class="primary" data-new="${esc(p.partNo)}">Yeni rapor</button>
           <a class="ghost" href="editor.html#${encodeURIComponent(p.partNo)}">Noktalar</a></div>
       </article>`).join('') || '<p class="empty">Henüz parça yok.</p>'}
-    <a class="ghost block" href="editor.html#yeni">+ Yeni parça tanımla</a>
+    <a class="ghost block" href="editor.html#yeni">+ Yeni ölçüm oluştur</a>
     <h2 class="sec">Raporlar</h2>
     <div class="list">${reports.map(r => {
       const p = parts[r.partNo]; const c = p ? reportCounts(r, p) : null;
@@ -458,6 +458,12 @@ async function route() {
     sync.setUrl(decodeURIComponent(id)); history.replaceState(null, '', '#/ayarlar'); settings();
     try { const j = await sync.ping(); toast('Bağlandı: ' + j.name, 'ok'); background(); } catch (e) { toast(e.message, 'nok'); }
     return;
+  }
+  if (view === 'basla' && id) { // editörden "Ölçüme başla": bu parça için yeni rapor
+    parts = await loadParts();
+    const p = parts[decodeURIComponent(id)];
+    if (!p) return home();
+    const r = newReport(p); await save(r); history.replaceState(null, '', `#/kayit/${r.id}`); return route();
   }
   if (!view || !id) return home();
   const r = await db.get('reports', id);

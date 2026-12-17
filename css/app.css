@@ -277,3 +277,13 @@ button.del:active { background: var(--nok); color: #fff; }
 .loupe { position: fixed; z-index: 50; width: 140px; height: 140px; border-radius: 50%; border: 3px solid #fff;
   box-shadow: 0 6px 24px rgba(0,0,0,.35); pointer-events: none; background: #fff; }
 .trh.first { fill: #e0261d; }
+.trbox { overflow: auto; max-height: 72vh; overscroll-behavior: contain; }
+.trzoom { position: relative; width: 100%; }
+.trzoom .trsvg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.choices { display: grid; gap: 10px; margin: 8px 0 14px; }
+.choice { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; width: 100%;
+  background: var(--accent-soft); color: var(--ink, #14202e); border: 2px solid transparent; border-radius: 14px; padding: 14px 16px; }
+.choice b { color: var(--accent); font-size: 16px; }
+.choice small { font-weight: 400; color: var(--muted, #5b6b7c); }
+.choice:active { border-color: var(--accent); }
+a.btn.block { justify-content: center; text-decoration: none; }
