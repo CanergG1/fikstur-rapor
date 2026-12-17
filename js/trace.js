@@ -100,6 +100,15 @@ function detect(cv, canvas) {
   return { canvas: out, poly, paper: !!quad };
 }
 
+// Çizgi köşeleri/kesişimleri: dokunulan nokta en yakınına yapışır
+function cornersOf(cv, canvas) {
+  const src = cv.imread(canvas), g = new cv.Mat(), pts = new cv.Mat();
+  cv.cvtColor(src, g, cv.COLOR_RGBA2GRAY);
+  cv.goodFeaturesToTrack(g, pts, 5000, 0.01, 4, new cv.Mat(), 5, false, 0.04);
+  const out = []; for (let i = 0; i < pts.rows; i++) out.push([pts.data32F[2 * i], pts.data32F[2 * i + 1]]);
+  src.delete(); g.delete(); pts.delete(); return out;
+}
+
 // ---------- geometri yardımcıları ----------
 function rdp(pts, eps) { // Ramer–Douglas–Peucker
   if (pts.length < 3) return pts;
@@ -193,13 +202,13 @@ export function suggestPoints(poly) {
 
 // ---------- arayüz ----------
 export function openTracer(el, { part, onDone, onCancel }) {
-  const st = { mode: null, canvas: null, poly: [], draw: false, dxfLines: [], dxfClosed: [], pick: 0, onlyMain: false };
+  const st = { mode: null, canvas: null, poly: [], auto: [], corners: [], snap: true, draw: false, dxfLines: [], dxfClosed: [], pick: 0, onlyMain: false };
   el.innerHTML = `
     <section class="card"><h2>Teknik resimden çizim</h2>
       <p class="muted">${esc(part.name)} · ${esc(part.partNo)}</p>
       <div class="pick2">
-        <label class="btn">AutoCAD DXF dosyası<small>En doğru: ölçüler birebir</small><input type="file" accept=".dxf,application/dxf,image/vnd.dxf" id="tdxf" hidden></label>
-        <label class="ghost">Teknik resim fotoğrafı<small>Kağıt otomatik düzleştirilir</small><input type="file" accept="image/*" id="tf" hidden></label>
+        <label class="btn">Teknik resim fotoğrafı<small>Köşelere dokunarak çizersiniz</small><input type="file" accept="image/*" id="tf" hidden></label>
+        <label class="ghost">DXF dosyası<small>Varsa: ölçüler birebir</small><input type="file" accept=".dxf,application/dxf,image/vnd.dxf" id="tdxf" hidden></label>
       </div>
       <p class="muted" id="tst">Fotoğraf ipucu: kağıdın dört köşesi görünsün, gölgesiz ve olabildiğince tepeden çekin.</p>
       <div id="trbox" class="trbox"></div>
@@ -226,59 +235,97 @@ export function openTracer(el, { part, onDone, onCancel }) {
       const bmp = await createImageBitmap(f), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
       const cnv = document.createElement('canvas'); cnv.width = Math.round(bmp.width * k); cnv.height = Math.round(bmp.height * k);
       cnv.getContext('2d').drawImage(bmp, 0, 0, cnv.width, cnv.height);
-      const { cv } = await loadCV(); msg('Cam aranıyor…');
+      const { cv } = await loadCV(); msg('Kağıt düzleştiriliyor…');
       await new Promise(r => setTimeout(r, 30));
       const r = detect(cv, cnv);
-      st.canvas = r.canvas; st.poly = r.poly;
-      const b = st.poly.length ? bbox(st.poly) : null;
-      if (b && b.h > b.w) rot(-1); // camlar yatay: dikey çıktıysa çevir
-      msg(`${r.paper ? 'Kağıt bulundu ve düzleştirildi. ' : 'Kağıt kenarı bulunamadı, fotoğraf olduğu gibi kullanıldı. '}` +
-        (st.poly.length ? `<b class="okt">Cam konturu bulundu (${st.poly.length} köşe).</b> Kırmızı çizgiyi cam kenarıyla karşılaştırın.` :
-          '<b class="nokt">Cam konturu bulunamadı.</b> "Elle çiz" ile köşelere dokunun.'));
-      if (!st.poly.length) st.draw = true;
+      st.canvas = r.canvas; st.auto = r.poly; st.poly = [];
+      st.corners = cornersOf(cv, st.canvas);
+      const b = st.auto.length > 2 ? bbox(st.auto) : null;
+      if (b ? b.h > b.w : st.canvas.height > st.canvas.width) rot(-1); // camlar yatay: dikey çıktıysa çevir
+      msg(`${r.paper ? 'Kağıt düzleştirildi. ' : 'Kağıt kenarı bulunamadı, fotoğraf olduğu gibi kullanıldı. '}` +
+        '<b>Camın DIŞ köşelerine sırayla dokunun</b> (saat yönünde). Parmağınızı kaydırarak büyüteçte tam köşeye getirin; nokta en yakın çizgi köşesine oturur.');
     } catch (err) { msg(`<span class="nokt">${esc(err.message)}</span>`); return; }
     $('#opts').hidden = false; $('#enhelp').hidden = false; drawPhoto();
   };
   function rot(dir) {
     const W = st.canvas.width, H = st.canvas.height;
-    st.canvas = rotateCanvas(st.canvas, dir); st.poly = rotatePts(st.poly, W, H, dir);
+    st.canvas = rotateCanvas(st.canvas, dir);
+    st.poly = rotatePts(st.poly, W, H, dir); st.auto = rotatePts(st.auto, W, H, dir); st.corners = rotatePts(st.corners, W, H, dir);
+  }
+  // en yakın çizgi köşesine yapıştır
+  function snap(p) {
+    if (!st.snap) return p;
+    const R = Math.max(st.canvas.width, st.canvas.height) * 0.012;
+    let best = null, bd = R;
+    for (const c of st.corners) { const d = Math.hypot(c[0] - p[0], c[1] - p[1]); if (d < bd) { bd = d; best = c; } }
+    return best ? [Math.round(best[0]), Math.round(best[1])] : [Math.round(p[0]), Math.round(p[1])];
+  }
+  // büyüteç: parmağın üstünde, dokunulan yeri 3 kat büyütür
+  const loupe = document.createElement('canvas'); loupe.className = 'loupe'; loupe.width = loupe.height = 280; loupe.hidden = true;
+  document.body.append(loupe);
+  function showLoupe(e, raw, snapped) {
+    const s = box.clientWidth / st.canvas.width, Z = 3, half = 140 / (Z * s) * 2 / 2;
+    const g = loupe.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 280, 280);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(st.canvas, raw[0] - half, raw[1] - half, half * 2, half * 2, 0, 0, 280, 280);
+    const k = 280 / (half * 2), q = [(snapped[0] - raw[0]) * k + 140, (snapped[1] - raw[1]) * k + 140];
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 2; g.beginPath(); g.moveTo(140, 0); g.lineTo(140, 280); g.moveTo(0, 140); g.lineTo(280, 140); g.stroke();
+    g.strokeStyle = '#e0261d'; g.lineWidth = 5; g.beginPath(); g.arc(q[0], q[1], 14, 0, 7); g.stroke();
+    loupe.hidden = false;
+    loupe.style.left = Math.min(innerWidth - 150, Math.max(10, e.clientX - 70)) + 'px';
+    loupe.style.top = Math.max(10, e.clientY - 190) + 'px';
+  }
+  const hideLoupe = () => (loupe.hidden = true);
+  const stopLoupe = new MutationObserver(() => { if (!el.contains(box)) { loupe.remove(); stopLoupe.disconnect(); } });
+  stopLoupe.observe(el, { childList: true });
+
+  function addPoint(p) {
+    // kenarın üstüne dokunulduysa araya ekle, değilse sona ekle
+    let bi = -1, bd = Math.max(st.canvas.width, st.canvas.height) * 0.02;
+    if (st.poly.length > 2) st.poly.forEach((a, i) => { const d = segDist(p, a, st.poly[(i + 1) % st.poly.length]); if (d < bd) { bd = d; bi = i; } });
+    if (bi >= 0) st.poly.splice(bi + 1, 0, p); else st.poly.push(p);
   }
   function drawPhoto() {
-    const W = st.canvas.width, H = st.canvas.height, r = Math.max(W, H) * 0.013;
+    const W = st.canvas.width, H = st.canvas.height, r = Math.max(W, H) * 0.011;
     box.innerHTML = ''; st.canvas.className = 'trimg'; box.append(st.canvas);
     const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.classList.add('trsvg');
-    if (st.poly.length) {
-      const pl = document.createElementNS(NS, 'polygon');
+    if (st.poly.length > 1) {
+      const pl = document.createElementNS(NS, st.poly.length > 2 ? 'polygon' : 'polyline');
       pl.setAttribute('points', st.poly.map(p => p.join(',')).join(' '));
-      pl.setAttribute('class', 'trpoly'); pl.style.strokeWidth = r * 0.45; svg.append(pl);
+      pl.setAttribute('class', 'trpoly'); pl.style.strokeWidth = r * 0.4; svg.append(pl);
     }
     st.poly.forEach((p, i) => {
       const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', p[0]); c.setAttribute('cy', p[1]); c.setAttribute('r', r);
-      c.setAttribute('class', 'trh'); c.style.strokeWidth = r * 0.3; handle(svg, c, i); svg.append(c);
+      c.setAttribute('class', 'trh' + (i === 0 ? ' first' : '')); c.style.strokeWidth = r * 0.3; handle(svg, c, i); svg.append(c);
     });
-    svg.addEventListener('click', e => {
-      if (!st.draw || e.target.tagName === 'circle') return;
-      const l = toLocal(svg, e), p = [Math.round(l.x), Math.round(l.y)];
-      // kenarın yakınına dokunulduysa araya ekle, değilse sona ekle
-      let bi = -1, bd = Math.max(W, H) * 0.025;
-      st.poly.forEach((a, i) => { const d = segDist(p, a, st.poly[(i + 1) % st.poly.length]); if (st.poly.length > 2 && d < bd) { bd = d; bi = i; } });
-      if (bi >= 0) st.poly.splice(bi + 1, 0, p); else st.poly.push(p);
-      drawPhoto();
+    // resme dokun → büyüteçle hedefle → bırakınca köşe eklenir
+    svg.addEventListener('pointerdown', e => {
+      if (e.target.tagName === 'circle') return;
+      e.preventDefault(); svg.setPointerCapture(e.pointerId);
+      let raw, sn;
+      const upd = ev => { const l = toLocal(svg, ev); raw = [l.x, l.y]; sn = snap(raw); showLoupe(ev, raw, sn); };
+      upd(e);
+      const end = ok => () => { svg.removeEventListener('pointermove', upd); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', cancel);
+        hideLoupe(); if (ok) { addPoint(sn); drawPhoto(); } };
+      const up = end(true), cancel = end(false);
+      svg.addEventListener('pointermove', upd); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', cancel);
     });
     box.append(svg);
     tools.hidden = false;
     tools.innerHTML = `<button data-t="ccw" aria-label="Sola çevir">⟲ Çevir</button><button data-t="cw" aria-label="Sağa çevir">Çevir ⟳</button>
-      <button data-t="draw" class="${st.draw ? 'on' : ''}">${st.draw ? '● Elle çiz açık' : 'Elle çiz'}</button>
-      <button data-t="undo">Son köşeyi sil</button><button data-t="clear">Temizle</button>`;
+      <button data-t="undo">↶ Geri al</button><button data-t="clear">Temizle</button>
+      <button data-t="snap" class="${st.snap ? 'on' : ''}">${st.snap ? '🧲 Yapışma açık' : 'Yapışma kapalı'}</button>
+      ${st.auto.length > 2 ? '<button data-t="auto">Otomatik öneri</button>' : ''}`;
     tools.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
       const t = b.dataset.t;
       if (t === 'ccw') rot(-1); if (t === 'cw') rot(1);
-      if (t === 'draw') st.draw = !st.draw;
       if (t === 'undo') st.poly.pop();
-      if (t === 'clear') { st.poly = []; st.draw = true; }
+      if (t === 'clear') st.poly = [];
+      if (t === 'snap') st.snap = !st.snap;
+      if (t === 'auto') { st.poly = st.auto.map(p => [...p]); msg('Otomatik öneri yüklendi. <b>Dikkat:</b> serigrafi çizgisini yakalamış olabilir; köşeleri camın dış kenarına sürükleyin.'); }
       drawPhoto();
     });
-    $('#help').textContent = 'Köşeyi sürükle: düzelt · Köşeye basılı tut: sil · "Elle çiz" açıkken resme dokun: köşe ekle (kenarın üstüne dokunursan araya eklenir).';
+    $('#help').textContent = `${st.poly.length} köşe · Resme dokun: köşe ekle (kenarın üstüne dokunursan araya eklenir) · Köşeyi sürükle: düzelt · Köşeye basılı tut: sil. Uzun hafif eğri kenarlarda ortaya da bir nokta koyun.`;
   }
   function handle(svg, c, i) {
     c.addEventListener('pointerdown', e => {
@@ -288,11 +335,11 @@ export function openTracer(el, { part, onDone, onCancel }) {
       const move = ev => {
         if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
         moved = true; clearTimeout(timer);
-        const l = toLocal(svg, ev); st.poly[i] = [Math.round(l.x), Math.round(l.y)];
-        c.setAttribute('cx', l.x); c.setAttribute('cy', l.y);
+        const l = toLocal(svg, ev), raw = [l.x, l.y]; st.poly[i] = snap(raw); showLoupe(ev, raw, st.poly[i]);
+        c.setAttribute('cx', st.poly[i][0]); c.setAttribute('cy', st.poly[i][1]);
         svg.querySelector('polygon')?.setAttribute('points', st.poly.map(p => p.join(',')).join(' '));
       };
-      const done = () => { clearTimeout(timer); c.removeEventListener('pointermove', move); c.removeEventListener('pointerup', up); c.removeEventListener('pointercancel', done); };
+      const done = () => { clearTimeout(timer); hideLoupe(); c.removeEventListener('pointermove', move); c.removeEventListener('pointerup', up); c.removeEventListener('pointercancel', done); };
       const up = () => { done(); };
       c.addEventListener('pointermove', move); c.addEventListener('pointerup', up); c.addEventListener('pointercancel', done);
     });

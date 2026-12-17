@@ -274,3 +274,6 @@ svg.drawing { -webkit-user-select: none; user-select: none; -webkit-touch-callou
 td.delc { width: 44px; padding: 2px !important; }
 button.del { width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 50%; background: var(--nok-soft); color: var(--nok); font-size: 24px; font-weight: 800; line-height: 1; }
 button.del:active { background: var(--nok); color: #fff; }
+.loupe { position: fixed; z-index: 50; width: 140px; height: 140px; border-radius: 50%; border: 3px solid #fff;
+  box-shadow: 0 6px 24px rgba(0,0,0,.35); pointer-events: none; background: #fff; }
+.trh.first { fill: #e0261d; }

@@ -47,8 +47,8 @@ Ek güvenlik için `Code.gs` içindeki `API_KEY` alanına bir şifre yazıp ayn�
 
 Yeni parçada **Teknik resimden çizim oluştur** düğmesi iki yol sunar:
 
-- **AutoCAD DXF** (en doğru yol): çizgiler birebir okunur. Kalın kapalı şekil cam konturu olarak seçilir; yanlış şekil seçildiyse "Sonraki şekil" ile değiştirilir. "Sadece cam konturu" seçeneği ölçü ve yazı çizgilerini gizler.
-- **Teknik resim fotoğrafı:** OpenCV kağıdı bulur ve düzleştirir, sonra cam konturunu çıkarır. Köşeleri sürükleyerek düzeltebilir, basılı tutarak silebilirsiniz. "Elle çiz" açıkken resme dokunarak köşe eklenir. Cam eni ve boyu girilirse çizimin oranı bu ölçülere göre düzeltilir.
+- **Teknik resim fotoğrafı:** Kağıt otomatik düzleştirilir. Camın **dış** köşelerine sırayla dokunursunuz. Parmağın üstünde bir büyüteç çıkar; nokta en yakın çizgi köşesine kendiliğinden oturur (🧲 Yapışma). Köşeleri sürükleyerek düzeltir, basılı tutarak silersiniz. Kenarın üstüne dokunursanız araya köşe eklenir. Cam eni ve boyu girilirse çizimin oranı bu ölçülere göre düzeltilir. "Otomatik öneri" yalnızca başlangıç içindir; serigrafi çizgisini yakalayabilir.
+- **DXF dosyası** (varsa): çizgiler birebir okunur.
 
 İsterseniz köşe ve kenar ortalarına başlangıç noktaları önerilir. Fotoğraf hiçbir sunucuya gönderilmez; işlem tamamen telefonda yapılır. OpenCV yaklaşık 10 MB'tır ve ilk kullanımda bir kez iner.
 
