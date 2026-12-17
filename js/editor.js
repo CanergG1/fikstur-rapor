@@ -1,0 +1,146 @@
+// Nokta editörü: parçayı telefonda oluştur, arka plan görseline dokunarak kritik noktaları koy, onayla.
+import { loadParts, savePart, deletePart, imageToDrawing, blankDrawing, DEFAULT_TOL } from './parts.js';
+import { renderDrawing } from './drawing.js';
+
+const el = document.getElementById('editor');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const TYPES = [['bukum_baslangic', 'Büküm başlangıcı'], ['bukum_bitis', 'Büküm bitişi'], ['kose_radyus', 'Köşe radyüsü'],
+  ['kenar_orta', 'Kenar ortası'], ['serigrafi_siniri', 'Serigrafi sınırı'], ['fikstur_temas', 'Fikstür temas'], ['diger', 'Diğer']];
+let parts = await loadParts();
+let part = null, sel = null, addMode = false, msg = '';
+
+const persist = async (text = 'Kaydedildi') => { await savePart(part); parts[part.partNo] = { ...part, _source: 'cihaz' }; msg = text; };
+const renumber = () => part.points.forEach((p, i) => (p.id = i + 1));
+const unapprove = () => { part.approvedBy = ''; part.approvedAt = ''; };
+
+function router() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h === 'yeni') return newForm();
+  part = parts[h] ? structuredClone(parts[h]) : null;
+  sel = null; addMode = part ? part.points.length === 0 : false; msg = '';
+  part ? render() : list();
+}
+window.addEventListener('hashchange', router);
+
+function list() {
+  el.innerHTML = `<section class="card"><div class="row"><h2>Parçalar</h2><a class="btn" href="#yeni">+ Yeni parça</a></div>
+    ${Object.values(parts).map(p => `<div class="row"><a href="#${encodeURIComponent(p.partNo)}"><b>${esc(p.name)}</b> <small>${esc(p.partNo)}</small></a>
+      <small>${p.points.length} nokta · ${p.approvedBy ? '✔ onaylı' : '<span class="warn">onaysız</span>'}</small></div>`).join('') || '<p>Henüz parça yok.</p>'}
+    </section>
+    <section class="card"><label class="btn">JSON'dan parça yükle<input type="file" accept="application/json" id="imp" hidden></label></section>`;
+  el.querySelector('#imp').onchange = async e => {
+    const p = JSON.parse(await e.target.files[0].text());
+    if (!p.partNo || !p.points) return alert('Geçersiz dosya');
+    part = p; await persist(); location.hash = encodeURIComponent(p.partNo);
+  };
+}
+
+function newForm() {
+  el.innerHTML = `<section class="card"><h2>Yeni parça</h2>
+    <label>Parça no *<input id="no" required></label>
+    <label>Parça adı *<input id="name" placeholder="ör. BMC Procity 52BYZ Ön Cam"></label>
+    <label>Müşteri<input id="cust"></label>
+    <label>Rapordaki cam adedi<input id="cnt" type="number" value="10" min="1" max="30"></label>
+    <label>Arka plan görseli (camın üstten fotoğrafı, çizim ekran görüntüsü veya form fotoğrafı)
+      <input id="img" type="file" accept="image/*"></label>
+    <small>Görsel seçmezseniz boş şablon kullanılır; sonra değiştirebilirsiniz.</small>
+    <div class="row"><a href="#">Vazgeç</a><button id="create">Oluştur ve nokta koymaya başla</button></div></section>`;
+  el.querySelector('#create').onclick = async () => {
+    const partNo = el.querySelector('#no').value.trim(), name = el.querySelector('#name').value.trim();
+    if (!partNo || !name) return alert('Parça no ve adı gerekli');
+    if (parts[partNo] && !confirm('Bu parça no zaten var, üzerine yazılsın mı?')) return;
+    const f = el.querySelector('#img').files[0];
+    part = { partNo, name, customer: el.querySelector('#cust').value.trim(), revision: '1',
+      sampleCount: Math.max(1, +el.querySelector('#cnt').value || 10),
+      drawing: f ? await imageToDrawing(f) : blankDrawing(), approvedBy: '', approvedAt: '', points: [] };
+    await persist('Parça oluşturuldu');
+    location.hash = encodeURIComponent(partNo);
+  };
+}
+
+function render() {
+  const sp = part.points.find(p => p.id === sel);
+  el.innerHTML = `
+    <section class="card"><div class="row"><a href="#">← Parçalar</a><b>${esc(part.name)}</b><small>${esc(part.partNo)}</small></div>
+      <div class="row">
+        <button id="add" class="${addMode ? 'on' : ''}">${addMode ? '● Ekleme açık: görsele dokun' : '+ Nokta ekle'}</button>
+        <button id="approve">${part.approvedBy ? '✔ ' + esc(part.approvedBy) + ' ' + esc(part.approvedAt) : 'Nokta setini onayla'}</button>
+      </div>
+      <small>${addMode ? 'Her dokunuş yeni nokta ekler. Bitince butona tekrar basın.' : 'Noktaya dokun: seç / düzenle. Sürükle: taşı.'}</small>
+      <span class="ok-msg">${esc(msg)}</span></section>
+    <section class="card" id="dw"></section>
+    ${sp ? `<section class="card ptedit"><div class="row"><h2>Nokta ${sp.id}</h2><button class="link" id="close">Kapat</button></div>
+      <label>Ad<input data-k="label" value="${esc(sp.label)}"></label>
+      <label>Tip<select data-k="type">${TYPES.map(([v, t]) => `<option value="${v}" ${v === sp.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <div class="grid3">
+        <label>Kabul −<input data-k="tolMinus" type="number" step="0.5" value="${sp.tolMinus}"></label>
+        <label>Kabul +<input data-k="tolPlus" type="number" step="0.5" value="${sp.tolPlus}"></label>
+        <label>Şartlı −<input data-k="condMinus" type="number" step="0.5" value="${sp.condMinus ?? ''}"></label>
+        <label>Şartlı +<input data-k="condPlus" type="number" step="0.5" value="${sp.condPlus ?? ''}"></label>
+      </div>
+      <label>Ölçüm yöntemi / not<input data-k="method" value="${esc(sp.method || '')}"></label>
+      <div class="row"><button class="link" id="up">◀ Sırayı öne al</button><button class="link" id="down">Sırayı geri al ▶</button>
+        <button class="link danger" id="rm">Noktayı sil</button></div></section>` : ''}
+    <section class="card scroll"><table class="grid"><thead><tr><th>No</th><th>Ad</th><th>Kabul</th><th>Şartlı</th></tr></thead>
+      <tbody>${part.points.map(p => `<tr data-sel="${p.id}" class="${p.id === sel ? 'selrow' : ''}"><td>${p.id}</td><td class="lbl">${esc(p.label)}</td>
+        <td>${p.tolMinus} / +${p.tolPlus}</td><td>${p.condMinus ?? '-'} / +${p.condPlus ?? '-'}</td></tr>`).join('')}</tbody></table></section>
+    <section class="card row">
+      <label class="btn">Görseli değiştir<input id="img" type="file" accept="image/*" hidden></label>
+      <button id="dl">JSON indir (paylaş/yedek)</button>
+      <button class="link danger" id="del">Parçayı cihazdan sil</button></section>`;
+
+  el.querySelector('#dw').append(renderDrawing(part, {
+    draggable: true, current: sel,
+    onTap: id => { if (!addMode) { sel = id; msg = ''; render(); } },
+    onMove: async () => { unapprove(); await persist(); render(); },
+    onBackgroundTap: addMode ? async (x, y) => {
+      const id = part.points.length + 1;
+      part.points.push({ id, label: `Nokta ${id}`, type: 'diger', x: +x.toFixed(4), y: +y.toFixed(4), ...DEFAULT_TOL, method: '', status: 'taslak' });
+      unapprove(); await persist(`Nokta ${id} eklendi`); render();
+    } : null,
+  }));
+  const $ = q => el.querySelector(q);
+  $('#add').onclick = () => { addMode = !addMode; sel = null; msg = ''; render(); };
+  $('#approve').onclick = async () => {
+    if (!part.points.length) return alert('Önce nokta ekleyin');
+    const who = prompt('Onaylayan ad soyad:', part.approvedBy || ''); if (!who) return;
+    part.points.forEach(p => (p.status = 'onayli'));
+    part.approvedBy = who; part.approvedAt = new Date().toLocaleDateString('sv-SE');
+    part.revision = String((+part.revision || 0) + 1);
+    await persist('Onaylandı'); render();
+  };
+  el.querySelectorAll('[data-sel]').forEach(tr => tr.onclick = () => { sel = +tr.dataset.sel; addMode = false; render(); });
+  if (sp) {
+    el.querySelectorAll('.ptedit [data-k]').forEach(inp => inp.onchange = async () => {
+      const k = inp.dataset.k;
+      sp[k] = ['tolMinus', 'tolPlus', 'condMinus', 'condPlus'].includes(k) ? (inp.value === '' ? undefined : Number(inp.value)) : inp.value;
+      sp.status = 'taslak'; unapprove(); await persist(); render();
+    });
+    const move = async d => {
+      const i = part.points.indexOf(sp), j = i + d; if (j < 0 || j >= part.points.length) return;
+      [part.points[i], part.points[j]] = [part.points[j], part.points[i]]; renumber(); sel = sp.id; unapprove(); await persist(); render();
+    };
+    $('#up').onclick = () => move(-1); $('#down').onclick = () => move(1);
+    $('#close').onclick = () => { sel = null; render(); };
+    $('#rm').onclick = async () => {
+      if (!confirm(`Nokta ${sp.id} silinsin mi?`)) return;
+      part.points.splice(part.points.indexOf(sp), 1); renumber(); sel = null; unapprove(); await persist(); render();
+    };
+  }
+  $('#img').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (part.points.length && !confirm('Noktalar görsele göre oransal kalır; yeni görselde yerlerini kontrol edin. Devam?')) return;
+    const { _dir } = part; part.drawing = await imageToDrawing(f); part._dir = _dir; unapprove(); await persist('Görsel değişti'); render();
+  };
+  $('#dl').onclick = () => {
+    const { _dir, _source, ...clean } = part;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(clean, null, 2)], { type: 'application/json' }));
+    a.download = `${part.partNo}.json`; a.click();
+  };
+  $('#del').onclick = async () => {
+    if (!confirm('Parça bu cihazdan silinsin mi? (Hazır dosya sürümü varsa o geri gelir.)')) return;
+    await deletePart(part.partNo); parts = await loadParts(); location.hash = '';
+  };
+}
+router();
