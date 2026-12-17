@@ -43,6 +43,17 @@ Aynı rapor tekrar gönderilirse eski satırları silinip yenileri yazılır, ka
 Kodu güncellerseniz: Dağıt → Dağıtımları yönet → düzenle → Sürüm: **Yeni sürüm** (adres değişmez).
 Ek güvenlik için `Code.gs` içindeki `API_KEY` alanına bir şifre yazıp aynısını Ayarlar'daki "Erişim anahtarı" alanına girebilirsiniz.
 
+## Teknik resimden çizim (Nokta editörü)
+
+Yeni parçada **Teknik resimden çizim oluştur** düğmesi iki yol sunar:
+
+- **AutoCAD DXF** (en doğru yol): çizgiler birebir okunur. Kalın kapalı şekil cam konturu olarak seçilir; yanlış şekil seçildiyse "Sonraki şekil" ile değiştirilir. "Sadece cam konturu" seçeneği ölçü ve yazı çizgilerini gizler.
+- **Teknik resim fotoğrafı:** OpenCV kağıdı bulur ve düzleştirir, sonra cam konturunu çıkarır. Köşeleri sürükleyerek düzeltebilir, basılı tutarak silebilirsiniz. "Elle çiz" açıkken resme dokunarak köşe eklenir. Cam eni ve boyu girilirse çizimin oranı bu ölçülere göre düzeltilir.
+
+İsterseniz köşe ve kenar ortalarına başlangıç noktaları önerilir. Fotoğraf hiçbir sunucuya gönderilmez; işlem tamamen telefonda yapılır. OpenCV yaklaşık 10 MB'tır ve ilk kullanımda bir kez iner.
+
+Nokta silmenin iki yolu var: noktayı **basılı tutmak** veya listedeki kırmızı **−** düğmesi.
+
 ## Gizlilik
 Bu depo herkese açıktır ve sadece uygulama kodunu içerir. Parça çizimleri, iş emirleri, ölçümler ve fotoğraflar telefonda (IndexedDB) ve sizin Google hesabınızda tutulur.
 Parça paketleri `editor.html#ice-aktar=…` bağlantısıyla yüklenir. `#` sonrası kısım sunucuya gönderilmez.

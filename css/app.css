@@ -255,3 +255,22 @@ table.sign { width: 100%; border-collapse: collapse; } table.sign th, table.sign
   .keypad button { min-height: 40px; }
   .view:has(.keypad) .cams .cam { min-height: 34px; }
 }
+
+/* çizim aracı */
+.pick2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+.pick2 label { flex-direction: column; min-height: 72px; text-align: center; }
+.pick2 small { font-weight: 400; font-size: 12px; opacity: .85; }
+.trbox { position: relative; border-radius: 10px; overflow: hidden; background: #f6f8fb; }
+.trbox:empty { display: none; }
+.trimg { display: block; width: 100%; height: auto; }
+.trsvg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.trpoly { fill: rgba(31, 91, 216, .12); stroke: #e0261d; stroke-linejoin: round; }
+.trh { fill: #fff; stroke: #1f5bd8; cursor: grab; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; }
+.tools button { min-height: 40px; font-size: 14px; padding: 8px 12px; }
+.tools button.on { background: var(--sartli); color: #fff; }
+/* editör: sil */
+svg.drawing { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+td.delc { width: 44px; padding: 2px !important; }
+button.del { width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 50%; background: var(--nok-soft); color: var(--nok); font-size: 24px; font-weight: 800; line-height: 1; }
+button.del:active { background: var(--nok); color: #fff; }

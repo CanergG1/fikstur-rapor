@@ -27,8 +27,8 @@ export function renderDrawing(part, opts = {}) {
     t.setAttribute('font-size', r * 1.05); t.setAttribute('dy', r * 0.37);
     t.textContent = pt.id;
     g.append(c, t);
-    if (opts.onTap) g.addEventListener('click', () => opts.onTap(pt.id));
-    if (opts.draggable) draggable(svg, g, pt, w, h, opts.onMove);
+    if (opts.onTap) g.addEventListener('click', () => { if (g._lp) { g._lp = false; return; } opts.onTap(pt.id); });
+    if (opts.draggable) draggable(svg, g, pt, w, h, opts.onMove, opts.onLongPress);
     svg.append(g);
   }
   return svg;
@@ -38,19 +38,21 @@ function toLocal(svg, e) {
   const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
   return p.matrixTransform(svg.getScreenCTM().inverse());
 }
-function draggable(svg, g, pt, w, h, onMove) {
+function draggable(svg, g, pt, w, h, onMove, onLongPress) {
   g.addEventListener('pointerdown', e => {
     e.preventDefault(); g.setPointerCapture(e.pointerId);
+    const sx = e.clientX, sy = e.clientY; let moved = false;
+    const timer = onLongPress && setTimeout(() => { g._lp = true; done(); navigator.vibrate?.(30); onLongPress(pt.id); }, 600);
     const move = ev => {
+      if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+      moved = true; clearTimeout(timer);
       const l = toLocal(svg, ev);
       pt.x = +Math.min(1, Math.max(0, l.x / w)).toFixed(4);
       pt.y = +Math.min(1, Math.max(0, l.y / h)).toFixed(4);
       g.setAttribute('transform', `translate(${pt.x * w} ${pt.y * h})`);
     };
-    const up = () => {
-      g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up);
-      onMove?.(pt);
-    };
-    g.addEventListener('pointermove', move); g.addEventListener('pointerup', up);
+    const done = () => { clearTimeout(timer); g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', done); };
+    const up = () => { done(); if (moved) { g._lp = true; onMove?.(pt); } };
+    g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', done);
   });
 }

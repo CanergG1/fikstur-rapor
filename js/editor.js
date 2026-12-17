@@ -3,6 +3,7 @@ import { loadParts, savePart, deletePart, imageToDrawing, blankDrawing, DEFAULT_
 import { renderDrawing } from './drawing.js';
 import { db } from './db.js';
 import * as sync from './sync.js';
+import { openTracer } from './trace.js';
 
 const el = document.getElementById('editor');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -66,21 +67,45 @@ function newForm() {
     <label>Parça adı *<input id="name" placeholder="ör. Ön cam"></label>
     <label>Müşteri<input id="cust"></label>
     <label>Rapordaki cam adedi<input id="cnt" type="number" value="10" min="1" max="30"></label>
-    <label>Arka plan görseli (camın üstten fotoğrafı, çizim ekran görüntüsü veya form fotoğrafı)
-      <input id="img" type="file" accept="image/*"></label>
-    <small>Görsel seçmezseniz boş şablon kullanılır; sonra değiştirebilirsiniz.</small>
-    <div class="row"><a href="#">Vazgeç</a><button id="create">Oluştur ve nokta koymaya başla</button></div></section>`;
-  el.querySelector('#create').onclick = async () => {
+    <button class="primary block big" id="create" data-how="trace">Teknik resimden çizim oluştur →</button>
+    <small class="muted">AutoCAD DXF dosyası veya teknik resim fotoğrafı ile.</small>
+    <label class="ghost block">Fotoğrafı olduğu gibi arka plan yap<input id="img" type="file" accept="image/*" hidden></label>
+    <button class="link block" id="blank">Boş şablonla başla</button>
+    <a href="#">Vazgeç</a></section>`;
+  const create = async how => {
     const partNo = el.querySelector('#no').value.trim(), name = el.querySelector('#name').value.trim();
     if (!partNo || !name) return alert('Parça no ve adı gerekli');
     if (parts[partNo] && !confirm('Bu parça no zaten var, üzerine yazılsın mı?')) return;
-    const f = el.querySelector('#img').files[0];
+    const f = how === 'img' && el.querySelector('#img').files[0];
     part = { partNo, name, customer: el.querySelector('#cust').value.trim(), revision: '1',
       sampleCount: Math.max(1, +el.querySelector('#cnt').value || 10),
       drawing: f ? await imageToDrawing(f) : blankDrawing(), approvedBy: '', approvedAt: '', points: [] };
     await persist('Parça oluşturuldu');
+    if (how === 'trace') return tracer();
     location.hash = encodeURIComponent(partNo);
   };
+  el.querySelector('#create').onclick = () => create('trace');
+  el.querySelector('#img').onchange = () => create('img');
+  el.querySelector('#blank').onclick = () => create('blank');
+}
+
+function tracer() {
+  history.replaceState(null, '', '#' + encodeURIComponent(part.partNo));
+  openTracer(el, {
+    part,
+    onCancel: () => { addMode = !part.points.length; render(); },
+    onDone: async (drawing, points) => {
+      const { _dir } = part; part.drawing = drawing; part._dir = _dir;
+      if (points) part.points = points;
+      unapprove(); sel = null; addMode = !part.points.length;
+      await persist(points ? `Çizim oluşturuldu, ${points.length} nokta önerildi` : 'Çizim oluşturuldu'); render();
+    },
+  });
+}
+async function removePoint(id) {
+  if (!confirm(`Nokta ${id} silinsin mi?`)) return;
+  part.points = part.points.filter(p => p.id !== id); renumber(); sel = null; unapprove();
+  await persist(`Nokta ${id} silindi`); render();
 }
 
 function render() {
@@ -91,7 +116,7 @@ function render() {
         <button id="add" class="${addMode ? 'on' : ''}">${addMode ? '● Ekleme açık: görsele dokun' : '+ Nokta ekle'}</button>
         <button id="approve" class="primary">${part.approvedBy ? '✔ ' + esc(part.approvedBy) + ' ' + esc(part.approvedAt) : 'Nokta setini onayla'}</button>
       </div>
-      <small>${addMode ? 'Her dokunuş yeni nokta ekler. Bitince butona tekrar basın.' : 'Noktaya dokun: seç / düzenle. Sürükle: taşı.'}</small>
+      <small>${addMode ? 'Her dokunuş yeni nokta ekler. Bitince butona tekrar basın.' : 'Noktaya dokun: düzenle · Sürükle: taşı · Basılı tut: sil'}</small>
       <span class="ok-msg">${esc(msg)}</span></section>
     <section class="card" id="dw"></section>
     ${sp ? `<section class="card ptedit"><div class="row"><h2>Nokta ${sp.id}</h2><button class="link" id="close">Kapat</button></div>
@@ -106,11 +131,12 @@ function render() {
       <label>Ölçüm yöntemi / not<input data-k="method" value="${esc(sp.method || '')}"></label>
       <div class="row"><button class="link" id="up">◀ Sırayı öne al</button><button class="link" id="down">Sırayı geri al ▶</button>
         <button class="link danger" id="rm">Noktayı sil</button></div></section>` : ''}
-    <section class="card scroll"><table class="grid"><thead><tr><th>No</th><th>Ad</th><th>Kabul</th><th>Şartlı</th></tr></thead>
+    <section class="card scroll"><table class="grid"><thead><tr><th>No</th><th>Ad</th><th>Kabul</th><th>Şartlı</th><th aria-label="Sil"></th></tr></thead>
       <tbody>${part.points.map(p => `<tr data-sel="${p.id}" class="${p.id === sel ? 'selrow' : ''}"><td>${p.id}</td><td class="lbl">${esc(p.label)}</td>
-        <td>${p.tolMinus} / +${p.tolPlus}</td><td>${p.condMinus ?? '-'} / +${p.condPlus ?? '-'}</td></tr>`).join('')}</tbody></table></section>
+        <td>${p.tolMinus} / +${p.tolPlus}</td><td>${p.condMinus ?? '-'} / +${p.condPlus ?? '-'}</td><td class="delc"><button class="del" data-del="${p.id}" aria-label="Nokta ${p.id} sil">−</button></td></tr>`).join('')}</tbody></table></section>
     <section class="card row">
-      <label class="btn">Görseli değiştir<input id="img" type="file" accept="image/*" hidden></label>
+      <button id="trace" class="primary">Teknik resimden çizim</button>
+      <label class="ghost">Fotoğrafı arka plan yap<input id="img" type="file" accept="image/*" hidden></label>
       <button id="dl">JSON indir (paylaş/yedek)</button>
       <button class="link danger" id="del">Parçayı cihazdan sil</button></section>`;
 
@@ -118,6 +144,7 @@ function render() {
     draggable: true, current: sel,
     onTap: id => { if (!addMode) { sel = id; msg = ''; render(); } },
     onMove: async () => { unapprove(); await persist(); render(); },
+    onLongPress: id => { if (!addMode) removePoint(id); },
     onBackgroundTap: addMode ? async (x, y) => {
       const id = part.points.length + 1;
       part.points.push({ id, label: `Nokta ${id}`, type: 'diger', x: +x.toFixed(4), y: +y.toFixed(4), ...DEFAULT_TOL, method: '', status: 'taslak' });
@@ -140,6 +167,8 @@ function render() {
     }
   };
   el.querySelectorAll('[data-sel]').forEach(tr => tr.onclick = () => { sel = +tr.dataset.sel; addMode = false; render(); });
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = e => { e.stopPropagation(); removePoint(+b.dataset.del); });
+  $('#trace').onclick = tracer;
   if (sp) {
     el.querySelectorAll('.ptedit [data-k]').forEach(inp => inp.onchange = async () => {
       const k = inp.dataset.k;
