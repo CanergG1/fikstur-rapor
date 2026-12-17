@@ -59,7 +59,8 @@ function setup() {
   root_(); sub_('Raporlar'); sub_('Parcalar'); users_();
   const rh = rap.getRange(1, H_RAP.length); if (!rh.getValue()) rh.setValue(H_RAP[H_RAP.length - 1]).setFontWeight('bold').setBackground('#1f5bd8').setFontColor('#ffffff');
   ['Sayfa1', 'Sheet1'].forEach(n => { const s = ss.getSheetByName(n); if (s && ss.getSheets().length > 1 && s.getLastRow() === 0) ss.deleteSheet(s); });
-  try { SpreadsheetApp.getUi().alert('Kurulum tamam.\n\nŞimdi: Dağıt → Yeni dağıtım → Web uygulaması\n"Erişimi olan: Herkes" seçip adresi uygulamaya girin.'); } catch (e) {}
+  // Not: alert() editörden çalıştırınca e-tablo sekmesinde "Tamam" bekleyip zaman aşımına uğruyordu; kaybolan bildirim kullanılıyor.
+  ss.toast('Sayfalar ve Drive klasörleri hazır.', 'Kurulum tamam', 8);
 }
 
 function showFolder() {
