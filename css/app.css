@@ -287,3 +287,14 @@ button.del:active { background: var(--nok); color: #fff; }
 .choice small { font-weight: 400; color: var(--muted, #5b6b7c); }
 .choice:active { border-color: var(--accent); }
 a.btn.block { justify-content: center; text-decoration: none; }
+/* giriş ve kullanıcı yönetimi */
+.login h2 { margin-bottom: 4px; }
+.login form { display: grid; gap: 4px; margin-top: 8px; }
+.urow { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.urow:first-child { border-top: 0; }
+.urow.off b { color: var(--muted); }
+.uact { display: flex; flex-wrap: wrap; gap: 6px; }
+.uact button { min-height: 36px; padding: 6px 10px; font-size: 14px; }
+label .row { display: flex; gap: 6px; align-items: stretch; }
+label .row input { flex: 1; }
+details.card summary { font-weight: 600; cursor: pointer; }

@@ -58,6 +58,17 @@ Fotoğraf hiçbir sunucuya gönderilmez. OpenCV (yaklaşık 10 MB) ilk kullanım
 
 Çizim oluşunca noktalar elle eklenir; eklerken ve taşırken de büyüteç çıkar. Nokta silmek için noktaya basılı tutulur ya da listedeki kırmızı **−** kullanılır. Onaydan sonra **Ölçüme başla** düğmesi bu parça için yeni bir rapor açar.
 
+## Kullanıcılar ve giriş
+
+Uygulama giriş yapmadan açılmaz. Kontrol Google tarafında (Apps Script) yapılır; giriş yapmayan kimse veri okuyamaz ya da gönderemez.
+
+- **İlk yönetici:** E-tabloda **Fikstür → İlk yöneticiyi oluştur** menüsünü kullanın. Bu menüyü yalnızca e-tablo sahibi çalıştırabilir.
+- **Diğer kullanıcılar:** Yönetici uygulamada **Ayarlar → Kullanıcı yönetimi**'nden yeni kullanıcı açar, şifre verir ya da sıfırlar. Kullanıcıyı yönetici yapabilir veya hesabını kapatabilir.
+- **Şifreler:** Düz metin olarak saklanmaz; "Kullanicilar" sayfasında tuzlu SHA-256 özeti tutulur. Art arda 5 hatalı denemede giriş 10 dakika kilitlenir.
+- **Oturum:** 30 gün geçerlidir ve çevrimdışıyken de çalışır. Şifre değişince ya da hesap kapanınca o kişinin oturumları kapanır.
+- **Kayıt bilgisi:** Raporlarda operatör adı ve "Gönderen" bilgisi giriş yapan kullanıcıdan alınır. Nokta setini onaylayan da giriş yapan kullanıcıdır.
+- **Yeni telefon:** Yönetici **Ayarlar → Bu telefona bağlantı linki kopyala** ile linki gönderir. Yeni telefonda linke dokunulur, sonra kişi kendi kullanıcı adı ve şifresiyle girer.
+
 ## Gizlilik
 Bu depo herkese açıktır ve sadece uygulama kodunu içerir. Parça çizimleri, iş emirleri, ölçümler ve fotoğraflar telefonda (IndexedDB) ve sizin Google hesabınızda tutulur.
 Parça paketleri `editor.html#ice-aktar=…` bağlantısıyla yüklenir. `#` sonrası kısım sunucuya gönderilmez.

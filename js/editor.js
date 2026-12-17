@@ -5,6 +5,8 @@ import { db } from './db.js';
 import * as sync from './sync.js';
 import { openTracer } from './trace.js';
 
+if (!sync.getUrl() || !sync.getAuth()) { location.replace('index.html'); await new Promise(() => {}); }
+addEventListener('auth-expired', () => location.replace('index.html'));
 const el = document.getElementById('editor');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TYPES = [['bukum_baslangic', 'Büküm başlangıcı'], ['bukum_bitis', 'Büküm bitişi'], ['kose_radyus', 'Köşe radyüsü'],
@@ -157,7 +159,8 @@ function render() {
   $('#add').onclick = () => { addMode = !addMode; sel = null; msg = ''; render(); };
   $('#approve').onclick = async () => {
     if (!part.points.length) return alert('Önce nokta ekleyin');
-    const who = prompt('Onaylayan ad soyad:', part.approvedBy || ''); if (!who) return;
+    const who = sync.me().name;
+    if (!confirm(`${part.points.length} noktalık set "${who}" adına onaylansın mı?`)) return;
     part.points.forEach(p => (p.status = 'onayli'));
     part.approvedBy = who; part.approvedAt = new Date().toLocaleDateString('sv-SE');
     part.revision = String((+part.revision || 0) + 1);

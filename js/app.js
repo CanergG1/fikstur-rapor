@@ -41,7 +41,7 @@ function newReport(part) {
   const p = prefs.get();
   return {
     id: `${part.partNo}-${Date.now().toString(36)}`, partNo: part.partNo, date: today(),
-    shift: p.shift || '', operator: p.operator || '', fixtureNo: p.fixtureNo || '',
+    shift: p.shift || '', operator: sync.me()?.name || p.operator || '', fixtureNo: p.fixtureNo || '', createdBy: sync.me()?.u || '',
     samples: Array.from({ length: part.sampleCount }, () => ({ serial: '', refakatNo: '', uretimTarihi: '', values: {}, photoIds: [], docs: {} })),
     approvals: { uretim: { name: '', at: '' }, kalite: { name: '', at: '' } },
     card: { ...emptyCard(), ...(part.cardDefaults || {}) },
@@ -89,12 +89,12 @@ async function thumbs(el, ids, onRemove) {
 
 // ---------- ortak parçalar ----------
 function shell({ title, sub = '', back = '#/', tabs = '', body }) {
-  const on = !!sync.getUrl();
+  const on = !!sync.getUrl(), who = sync.me();
   document.onkeydown = null;
   app.innerHTML = `<header class="top">
       ${back ? `<a class="back" href="${back}" aria-label="Geri">‹</a>` : '<span class="logo">FK</span>'}
       <div class="ttl"><b>${esc(title)}</b>${sub ? `<small>${sub}</small>` : ''}</div>
-      <a class="cloud ${on ? 'on' : ''}" href="#/ayarlar">${on ? 'Bulut bağlı' : 'Bulut yok'}</a>
+      ${who ? `<a class="cloud on" href="#/ayarlar" title="Ayarlar">👤 ${esc(who.name.split(' ')[0])}</a>` : on ? '' : '<a class="cloud" href="#/ayarlar">Bulut yok</a>'}
     </header>
     <main class="view ${tabs ? 'has-tabs' : ''}">${body}</main>${tabs}`;
   window.scrollTo(0, 0);
@@ -416,49 +416,151 @@ async function output(r, part) {
 }
 
 // ---------- Ayarlar ----------
-function settings() {
-  const p = prefs.get();
-  shell({ title: 'Ayarlar', body: `
-    <section class="card"><h3>Google bağlantısı</h3>
+function connectCard() {
+  return `<section class="card"><h3>Google bağlantısı</h3>
       <label>Apps Script web uygulaması adresi<input id="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(sync.getUrl())}"></label>
-      <label>Erişim anahtarı (Code.gs'de API_KEY verdiyseniz)<input id="key" value="${esc(sync.getKey())}"></label>
       <div class="row"><button class="primary" id="test">Bağlantıyı test et</button><span id="tres" class="muted"></span></div>
-      <button class="ghost block" id="pull">Parçaları buluttan al</button>
-      <details><summary>Kurulum adımları</summary><ol class="steps">
-        <li>Google Drive'da yeni bir <b>E-Tablo</b> açın (ör. "Fikstür Kontrol").</li>
-        <li><b>Uzantılar → Apps Script</b>. Açılan sayfadaki kodu silin, depodaki <code>apps-script/Code.gs</code> içeriğini yapıştırın, kaydedin.</li>
-        <li>Üstteki fonksiyon listesinden <b>setup</b> seçip <b>Çalıştır</b>. İzin isteyince hesabınızı seçip izin verin.</li>
-        <li><b>Dağıt → Yeni dağıtım → Web uygulaması</b>. "Şu kullanıcı olarak çalıştır: Ben", "Erişimi olan: Herkes" → Dağıt.</li>
-        <li>Verilen <code>…/exec</code> adresini yukarıya yapıştırıp <b>Bağlantıyı test et</b>.</li></ol></details></section>
-    <section class="card"><h3>Varsayılanlar (yeni raporlara otomatik)</h3><div class="grid2">
-      <label>Operatör<input data-p="operator" value="${esc(p.operator || '')}"></label>
-      <label>Vardiya<input data-p="shift" value="${esc(p.shift || '')}"></label>
-      <label>Fikstür no<input data-p="fixtureNo" value="${esc(p.fixtureNo || '')}"></label></div></section>` });
+      <small class="muted">Yöneticiniz size bir bağlantı linki gönderdiyse ona dokunmanız yeterli.</small></section>`;
+}
+function bindConnect(after) {
   const tres = app.querySelector('#tres');
   app.querySelector('#url').onchange = e => { sync.setUrl(e.target.value); tres.textContent = 'Kaydedildi'; };
-  app.querySelector('#key').onchange = e => sync.setKey(e.target.value);
   app.querySelector('#test').onclick = async () => {
-    sync.setUrl(app.querySelector('#url').value); sync.setKey(app.querySelector('#key').value);
+    sync.setUrl(app.querySelector('#url').value);
     tres.textContent = 'Deneniyor…';
-    try { const j = await sync.ping(); tres.innerHTML = `<span class="okt">✓ Bağlandı: ${esc(j.name)}</span>`; }
+    try { const j = await sync.ping(); tres.innerHTML = `<span class="okt">✓ Bağlandı: ${esc(j.name)}</span>`; after?.(); }
     catch (e) { tres.innerHTML = `<span class="nokt">${esc(e.message)}</span>`; }
+  };
+}
+
+// Giriş ekranı (bağlantı yoksa önce adres)
+function loginView(note = '') {
+  if (!sync.getUrl()) {
+    shell({ title: 'Fikstür Kontrol', back: '', body: `<section class="card hero-login"><h2>Hoş geldiniz</h2>
+      <p class="muted">Bu telefon henüz sisteme bağlı değil. Yöneticinizin gönderdiği bağlantı linkine dokunun ya da adresi girin.</p></section>${connectCard()}` });
+    return bindConnect(() => setTimeout(() => loginView(), 600));
+  }
+  shell({ title: 'Giriş', back: '', body: `
+    <section class="card login"><h2>Giriş yap</h2>
+      ${note ? `<p class="nokt">${esc(note)}</p>` : ''}
+      <form id="lf">
+        <label>Kullanıcı adı<input id="lu" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+        <label>Şifre<input id="lp" type="password" autocomplete="current-password" required></label>
+        <button class="primary block big" id="lb">Giriş</button>
+      </form>
+      <p class="muted" id="lmsg"></p>
+      <small class="muted">Hesabınız yoksa yöneticinizden isteyin.</small></section>
+    <details class="card"><summary>Bağlantı adresi</summary>${connectCard()}</details>` });
+  bindConnect();
+  app.querySelector('#lf').onsubmit = async e => {
+    e.preventDefault();
+    const b = app.querySelector('#lb'), m = app.querySelector('#lmsg');
+    b.disabled = true; m.textContent = 'Kontrol ediliyor…';
+    try {
+      const u = await sync.login(app.querySelector('#lu').value, app.querySelector('#lp').value);
+      prefs.set({ operator: u.name });
+      toast(`Hoş geldiniz, ${u.name}`, 'ok');
+      if (!location.hash || location.hash === '#/' || location.hash === '#/giris') { history.replaceState(null, '', '#/'); }
+      route(); background();
+    } catch (err) { m.innerHTML = `<span class="nokt">${esc(err.message)}</span>`; b.disabled = false; }
+  };
+}
+
+function settings() {
+  const p = prefs.get(), who = sync.me();
+  shell({ title: 'Ayarlar', body: `
+    <section class="card"><h3>Oturum</h3>
+      <div class="row"><div><b>${esc(who.name)}</b><br><small class="muted">${esc(who.u)} · ${esc(who.roleText || who.role)}</small></div>
+        <button class="ghost" id="logout">Çıkış yap</button></div>
+      ${sync.isAdmin() ? '<a class="btn block" href="#/kullanicilar">👥 Kullanıcı yönetimi</a>' : ''}</section>
+    ${connectCard()}
+    <section class="card"><button class="ghost block" id="pull">Parçaları buluttan al</button>
+      ${sync.isAdmin() ? `<button class="ghost block" id="share">Bu telefona bağlantı linki kopyala</button>
+      <small class="muted">Linki yeni telefona gönderin; dokununca bağlanır, sonra kullanıcı kendi şifresiyle girer.</small>` : ''}</section>
+    <section class="card"><h3>Varsayılanlar (yeni raporlara otomatik)</h3><div class="grid2">
+      <label>Vardiya<input data-p="shift" value="${esc(p.shift || '')}"></label>
+      <label>Fikstür no<input data-p="fixtureNo" value="${esc(p.fixtureNo || '')}"></label></div>
+      <small class="muted">Operatör adı giriş yapan kullanıcıdan alınır.</small></section>` });
+  bindConnect();
+  app.querySelector('#logout').onclick = async () => {
+    if (!confirm('Çıkış yapılsın mı? Gönderilmemiş raporlar telefonda kalır.')) return;
+    await sync.logout(); history.replaceState(null, '', '#/'); loginView();
   };
   app.querySelector('#pull').onclick = async () => {
     try { const n = await sync.pullParts(); parts = await loadParts(); toast(`${n} parça güncellendi`, 'ok'); }
     catch (e) { toast(e.message, 'nok'); }
   };
+  const sh = app.querySelector('#share');
+  if (sh) sh.onclick = async () => {
+    const link = `${location.origin}${location.pathname}#/baglan/${encodeURIComponent(sync.getUrl())}`;
+    try { if (navigator.share) await navigator.share({ title: 'Fikstür Kontrol', url: link }); else { await navigator.clipboard.writeText(link); toast('Link kopyalandı', 'ok'); } }
+    catch { prompt('Bağlantı linki:', link); }
+  };
   app.querySelectorAll('[data-p]').forEach(i => i.onchange = () => prefs.set({ [i.dataset.p]: i.value }));
+}
+
+// ---------- kullanıcı yönetimi (yönetici) ----------
+const genPass = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; const r = crypto.getRandomValues(new Uint8Array(8)); return Array.from(r, x => a[x % a.length]).join(''); };
+async function usersView() {
+  if (!sync.isAdmin()) return home();
+  shell({ title: 'Kullanıcılar', sub: 'Yönetici paneli', back: '#/ayarlar', body: `
+    <section class="card"><h3>Yeni kullanıcı</h3>
+      <form id="nf"><div class="grid2">
+        <label>Kullanıcı adı<input id="nu" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ör. ahmet.y" required></label>
+        <label>Ad Soyad<input id="nn" required></label>
+        <label>Rol<select id="nr"><option value="kullanici">Kullanıcı</option><option value="yonetici">Yönetici</option></select></label>
+        <label>Şifre<span class="row"><input id="np" required minlength="6"><button type="button" class="ghost" id="gen">Üret</button></span></label></div>
+        <button class="primary block" id="nb">Kullanıcı oluştur</button></form>
+      <small class="muted">Kullanıcı adı: Türkçe karakter ve boşluk olmadan (ör. ahmet.yilmaz). Şifre en az 6 karakter.</small></section>
+    <section class="card"><h3>Kullanıcılar</h3><div id="ul"><p class="muted">Yükleniyor…</p></div></section>` });
+  const ul = app.querySelector('#ul');
+  const draw = users => {
+    ul.innerHTML = users.map(x => `<div class="urow ${x.active ? '' : 'off'}" data-u="${esc(x.u)}">
+      <div><b>${esc(x.name)}</b> ${x.role === 'yonetici' ? '<span class="chip sartli">Yönetici</span>' : ''} ${x.active ? '' : '<span class="chip nok">Kapalı</span>'}<br>
+        <small class="muted">${esc(x.u)}${x.last ? ' · son giriş ' + esc(x.last) : ' · hiç girmedi'}</small></div>
+      <div class="uact"><button class="ghost" data-a="pw">Şifre ver</button>
+        <button class="ghost" data-a="role">${x.role === 'yonetici' ? 'Kullanıcı yap' : 'Yönetici yap'}</button>
+        <button class="${x.active ? 'link danger' : 'ghost'}" data-a="act">${x.active ? 'Kapat' : 'Aç'}</button></div></div>`).join('') || '<p class="muted">Kullanıcı yok.</p>';
+    ul.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+      const x = users.find(y => y.u === b.closest('[data-u]').dataset.u), a = b.dataset.a;
+      const base = { u: x.u, name: x.name, role: x.role, active: x.active };
+      let upd;
+      if (a === 'pw') {
+        const pw = prompt(`${x.name} için yeni şifre (en az 6 karakter):`, genPass()); if (!pw) return;
+        upd = { ...base, password: pw };
+        try { draw(await sync.saveUser(upd)); alert(`Yeni şifre: ${pw}\nKullanıcıya iletin. Açık oturumları kapatıldı.`); } catch (e) { toast(e.message, 'nok'); }
+        return;
+      }
+      if (a === 'role') upd = { ...base, role: x.role === 'yonetici' ? 'kullanici' : 'yonetici' };
+      if (a === 'act') { if (x.active && !confirm(`${x.name} hesabı kapatılsın mı? Giriş yapamaz.`)) return; upd = { ...base, active: !x.active }; }
+      try { draw(await sync.saveUser(upd)); toast('Kaydedildi', 'ok'); } catch (e) { toast(e.message, 'nok'); }
+    });
+  };
+  app.querySelector('#gen').onclick = () => (app.querySelector('#np').value = genPass());
+  app.querySelector('#nf').onsubmit = async e => {
+    e.preventDefault();
+    const u = { u: app.querySelector('#nu').value.trim().toLowerCase(), name: app.querySelector('#nn').value.trim(),
+      role: app.querySelector('#nr').value, password: app.querySelector('#np').value, active: true };
+    const b = app.querySelector('#nb'); b.disabled = true;
+    try { draw(await sync.saveUser(u)); alert(`Kullanıcı oluşturuldu.\n\nKullanıcı adı: ${u.u}\nŞifre: ${u.password}\n\nBu bilgileri kişiye iletin.`); e.target.reset(); }
+    catch (err) { toast(err.message, 'nok'); }
+    b.disabled = false;
+  };
+  try { draw(await sync.listUsers()); } catch (e) { ul.innerHTML = `<p class="nokt">${esc(e.message)}</p>`; }
 }
 
 // ---------- yönlendirme ----------
 async function route() {
   const [, view, id] = location.hash.split('/');
-  if (view === 'ayarlar') return settings();
   if (view === 'baglan' && id) { // #/baglan/<encodeURIComponent(exec adresi)> → tek dokunuşla bağlan
-    sync.setUrl(decodeURIComponent(id)); history.replaceState(null, '', '#/ayarlar'); settings();
-    try { const j = await sync.ping(); toast('Bağlandı: ' + j.name, 'ok'); background(); } catch (e) { toast(e.message, 'nok'); }
-    return;
+    sync.setUrl(decodeURIComponent(id)); history.replaceState(null, '', '#/');
+    try { const j = await sync.ping(); toast('Bağlandı: ' + j.name, 'ok'); } catch (e) { toast(e.message, 'nok'); }
+    if (!sync.getAuth()) return loginView();
+    background(); return home();
   }
+  if (!sync.getUrl() || !sync.getAuth()) return loginView(); // giriş yapmadan hiçbir ekran yok
+  if (view === 'ayarlar') return settings();
+  if (view === 'kullanicilar') return usersView();
   if (view === 'basla' && id) { // editörden "Ölçüme başla": bu parça için yeni rapor
     parts = await loadParts();
     const p = parts[decodeURIComponent(id)];
@@ -474,11 +576,12 @@ async function route() {
   v(r, part);
 }
 window.addEventListener('hashchange', route);
+addEventListener('auth-expired', e => { toast(e.detail || 'Oturum sona erdi', 'nok'); loginView(e.detail); });
 parts = await loadParts();
 route();
 // Arka planda: buluttan parça çek, bekleyen raporları gönder
 async function background() {
-  if (!sync.getUrl() || !navigator.onLine) return;
+  if (!sync.getUrl() || !sync.getAuth() || !navigator.onLine) return;
   try { if (await sync.pullParts()) { parts = await loadParts(); if (!location.hash || location.hash === '#/') home(); } } catch { /* sessiz */ }
   const n = await sync.flush(parts);
   if (n) toast(`${n} bekleyen rapor gönderildi`, 'ok');

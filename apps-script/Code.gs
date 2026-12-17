@@ -6,6 +6,8 @@
  *  2. Fonksiyon listesinden "setup" seçip Çalıştır → izinleri verin.
  *  3. Dağıt → Yeni dağıtım → Web uygulaması: "Şu kullanıcı olarak çalıştır: Ben", "Erişimi olan: Herkes".
  *  4. Verilen …/exec adresini uygulamada Ayarlar → Google bağlantısı'na yapıştırın.
+ *  5. E-tabloyu yenileyin → menü "Fikstür → İlk yöneticiyi oluştur" → kullanıcı adı, ad soyad, şifre.
+ *     Diğer kullanıcıları uygulamada Ayarlar → Kullanıcı yönetimi'nden yönetici oluşturur.
  * Kodu değiştirirseniz: Dağıt → Dağıtımları yönet → düzenle → Sürüm: Yeni sürüm (adres aynı kalır).
  *
  * Ne yapar:
@@ -14,18 +16,25 @@
  *  - "Nokta Analizi": hangi nokta kaç kez kabul/şartlı/red, ortalama, en düşük/en yüksek (otomatik)
  *  - Drive "Fikstür Kontrol/Raporlar/<tarih>_<iş emri>": rapor fotoğrafları
  *  - Drive "Fikstür Kontrol/Parcalar": onaylı parça tanımları (tüm telefonlar paylaşır)
+ *  - "Kullanicilar": kullanıcı adı, rol, aktiflik. Şifreler düz değil, tuzlu SHA-256 özeti olarak saklanır.
+ *    Her istekte oturum anahtarı kontrol edilir; giriş yapmayan hiçbir şey okuyamaz/yazamaz.
  */
-const API_KEY = '';               // İsterseniz bir şifre yazın; uygulamada Ayarlar'a aynısını girin.
 const ROOT_NAME = 'Fikstür Kontrol';
 const H_OLC = ['Rapor ID', 'Tarih', 'Vardiya', 'Parça No', 'Fikstür', 'Cam No', 'Cam ID', 'Nokta', 'Nokta Adı',
   'Değer', 'Alt Sınır', 'Üst Sınır', 'Şartlı Alt', 'Şartlı Üst', 'Sonuç', 'Operatör', 'Refakat No', 'İş Emri', 'Mamul Kodu'];
 const H_RAP = ['Rapor ID', 'Tarih', 'Vardiya', 'Operatör', 'Fikstür', 'Parça No', 'Parça Adı', 'İş Emri', 'KD',
-  'Mamul Kodu', 'Ölçülen Cam', 'Kabul', 'Şartlı', 'Red', 'Karar', 'Üretim Onay', 'Kalite Onay', 'Not', 'Fotoğraf Klasörü', 'Son Gönderim'];
+  'Mamul Kodu', 'Ölçülen Cam', 'Kabul', 'Şartlı', 'Red', 'Karar', 'Üretim Onay', 'Kalite Onay', 'Not', 'Fotoğraf Klasörü', 'Son Gönderim', 'Gönderen'];
+const H_USR = ['Kullanıcı adı', 'Ad Soyad', 'Rol', 'Aktif', 'Tuz', 'Şifre özeti', 'Oluşturan', 'Oluşturulma', 'Son giriş'];
+const ROLES = { yonetici: 'Yönetici', kullanici: 'Kullanıcı' };
+const SESSION_DAYS = 30;
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Fikstür')
     .addItem('Kurulum / sayfaları hazırla', 'setup')
     .addItem('Drive klasörünü aç', 'showFolder')
+    .addSeparator()
+    .addItem('İlk yöneticiyi oluştur', 'createAdmin')
+    .addItem('Tüm oturumları kapat', 'logoutAll')
     .addToUi();
 }
 
@@ -47,7 +56,8 @@ function setup() {
   an.getRange('J1').setValue('Sonuç dağılımı (nokta başına)').setFontWeight('bold');
   formula_(an.getRange('J3'), '=IFERROR(QUERY(Olcumler!A:S,"select D, H, count(J) where J is not null group by D, H pivot O label D \'Parça\', H \'Nokta\'",1),"")');
   an.getRange('E:G').setNumberFormat('0.00');
-  root_(); sub_('Raporlar'); sub_('Parcalar');
+  root_(); sub_('Raporlar'); sub_('Parcalar'); users_();
+  const rh = rap.getRange(1, H_RAP.length); if (!rh.getValue()) rh.setValue(H_RAP[H_RAP.length - 1]).setFontWeight('bold').setBackground('#1f5bd8').setFontColor('#ffffff');
   ['Sayfa1', 'Sheet1'].forEach(n => { const s = ss.getSheetByName(n); if (s && ss.getSheets().length > 1 && s.getLastRow() === 0) ss.deleteSheet(s); });
   try { SpreadsheetApp.getUi().alert('Kurulum tamam.\n\nŞimdi: Dağıt → Yeni dağıtım → Web uygulaması\n"Erişimi olan: Herkes" seçip adresi uygulamaya girin.'); } catch (e) {}
 }
@@ -61,18 +71,22 @@ function showFolder() {
 function doGet(e) {
   return handle_(() => {
     const p = e.parameter || {};
-    auth_(p.key);
-    if (p.action === 'parts') return { ok: true, parts: listParts_() };
-    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 2 };
+    if (p.action === 'parts') { user_(p.token); return { ok: true, parts: listParts_() }; }
+    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 3, auth: true };
   });
 }
 function doPost(e) {
   return handle_(() => {
     const d = JSON.parse(e.postData.contents);
-    auth_(d.key);
+    if (d.action === 'login') return login_(d.u, d.p);
+    const me = user_(d.token);
+    if (d.action === 'logout') { PropertiesService.getScriptProperties().deleteProperty('S_' + d.token); return { ok: true }; }
+    if (d.action === 'me') return { ok: true, user: me };
+    if (d.action === 'users') { admin_(me); return { ok: true, users: listUsers_() }; }
     const lock = LockService.getScriptLock(); lock.waitLock(30000);
     try {
-      if (d.action === 'report') return saveReport_(d);
+      if (d.action === 'userSave') { admin_(me); return saveUser_(d.user, me); }
+      if (d.action === 'report') return saveReport_(d, me);
       if (d.action === 'photo') return savePhoto_(d);
       if (d.action === 'part') return savePart_(d.part);
       throw new Error('Bilinmeyen işlem: ' + d.action);
@@ -81,12 +95,109 @@ function doPost(e) {
 }
 function handle_(fn) {
   let out;
-  try { out = fn(); } catch (err) { out = { ok: false, error: String(err.message || err) }; }
+  try { out = fn(); } catch (err) { out = { ok: false, error: String(err.message || err), auth: !!err.auth }; }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
-function auth_(key) { if (API_KEY && key !== API_KEY) throw new Error('Erişim anahtarı yanlış'); }
 
-function saveReport_(d) {
+// ---------- kullanıcılar ve oturum ----------
+const authErr_ = m => { const e = new Error(m); e.auth = true; return e; };
+const norm_ = u => String(u || '').trim().toLowerCase();
+function hash_(salt, pw) {
+  let h = salt + '|' + pw;
+  for (let i = 0; i < 200; i++) {
+    h = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h + salt, Utilities.Charset.UTF_8)
+      .map(b => ('0' + (b & 255).toString(16)).slice(-2)).join('');
+  }
+  return h;
+}
+function users_() { return sheet_('Kullanicilar', H_USR); }
+function readUsers_() {
+  const sh = users_(), n = sh.getLastRow() - 1;
+  return n > 0 ? sh.getRange(2, 1, n, H_USR.length).getValues().map((r, i) => ({ row: i + 2, u: norm_(r[0]), name: r[1], role: r[2],
+    active: r[3] === true || r[3] === 'EVET', salt: r[4], hash: r[5], by: r[6], at: r[7], last: r[8] })).filter(x => x.u) : [];
+}
+const pub_ = x => ({ u: x.u, name: x.name, role: x.role, roleText: ROLES[x.role] || x.role, active: x.active,
+  last: x.last ? Utilities.formatDate(new Date(x.last), Session.getScriptTimeZone(), 'dd.MM.yyyy HH:mm') : '' });
+
+function login_(u, p) {
+  u = norm_(u);
+  if (!u || !p) throw authErr_('Kullanıcı adı ve şifre gerekli');
+  const cache = CacheService.getScriptCache(), ck = 'F_' + u, fails = +(cache.get(ck) || 0);
+  if (fails >= 5) throw authErr_('Çok fazla hatalı deneme. 10 dakika sonra tekrar deneyin.');
+  const all = readUsers_();
+  if (!all.length) throw authErr_('Henüz kullanıcı yok. E-tabloda "Fikstür → İlk yöneticiyi oluştur" ile yönetici açın.');
+  const x = all.find(y => y.u === u);
+  if (!x || !x.active || hash_(x.salt, p) !== x.hash) {
+    cache.put(ck, String(fails + 1), 600);
+    throw authErr_('Kullanıcı adı veya şifre yanlış');
+  }
+  cache.remove(ck);
+  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  const exp = Date.now() + SESSION_DAYS * 864e5;
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('S_' + token, JSON.stringify({ u, exp }));
+  users_().getRange(x.row, 9).setValue(new Date());
+  // süresi dolmuş oturumları temizle
+  const now = Date.now(), allp = props.getProperties();
+  Object.keys(allp).forEach(k => { if (k.indexOf('S_') === 0) { try { if (JSON.parse(allp[k]).exp < now) props.deleteProperty(k); } catch (e) { props.deleteProperty(k); } } });
+  return { ok: true, token, exp, user: pub_(x) };
+}
+function user_(token) {
+  if (!token) throw authErr_('Giriş yapın');
+  const raw = PropertiesService.getScriptProperties().getProperty('S_' + token);
+  if (!raw) throw authErr_('Oturum sona erdi, tekrar giriş yapın');
+  const s = JSON.parse(raw);
+  if (s.exp < Date.now()) { PropertiesService.getScriptProperties().deleteProperty('S_' + token); throw authErr_('Oturum sona erdi, tekrar giriş yapın'); }
+  const x = readUsers_().find(y => y.u === s.u);
+  if (!x || !x.active) throw authErr_('Hesap kapalı');
+  return pub_(x);
+}
+function admin_(me) { if (me.role !== 'yonetici') throw new Error('Bu işlem için yönetici olmalısınız'); }
+function listUsers_() { return readUsers_().map(pub_); }
+function saveUser_(d, me) {
+  const u = norm_(d && d.u);
+  if (!/^[a-z0-9._-]{3,30}$/.test(u)) throw new Error('Kullanıcı adı 3-30 karakter olmalı: harf, rakam, nokta, tire (Türkçe karakter ve boşluk olmadan)');
+  const role = ROLES[d.role] ? d.role : 'kullanici';
+  if (d.password != null && d.password !== '' && String(d.password).length < 6) throw new Error('Şifre en az 6 karakter olmalı');
+  const sh = users_(), all = readUsers_(), x = all.find(y => y.u === u);
+  const active = d.active !== false;
+  const admins = all.filter(y => y.active && y.role === 'yonetici' && y.u !== u).length;
+  if (x && x.role === 'yonetici' && x.active && (!active || role !== 'yonetici') && admins === 0) throw new Error('Son yönetici kapatılamaz veya rolü değiştirilemez');
+  if (x && u === me.u && !active) throw new Error('Kendi hesabınızı kapatamazsınız');
+  if (!x) {
+    if (!d.password) throw new Error('Yeni kullanıcı için şifre gerekli');
+    const salt = Utilities.getUuid();
+    sh.appendRow([u, String(d.name || u).trim(), role, active, salt, hash_(salt, String(d.password)), me.u, new Date(), '']);
+  } else {
+    sh.getRange(x.row, 2, 1, 3).setValues([[String(d.name || x.name).trim(), role, active]]);
+    if (d.password) { const salt = Utilities.getUuid(); sh.getRange(x.row, 5, 1, 2).setValues([[salt, hash_(salt, String(d.password))]]); }
+    if (d.password || !active) dropSessions_(u);
+  }
+  return { ok: true, users: listUsers_() };
+}
+function dropSessions_(u) {
+  const props = PropertiesService.getScriptProperties(), all = props.getProperties();
+  Object.keys(all).forEach(k => { if (k.indexOf('S_') === 0) { try { if (JSON.parse(all[k]).u === u) props.deleteProperty(k); } catch (e) {} } });
+}
+// E-tablo menüsü: yalnızca e-tablo sahibi çalıştırabilir
+function createAdmin() {
+  const ui = SpreadsheetApp.getUi();
+  const ask = (t, m) => { const r = ui.prompt(t, m, ui.ButtonSet.OK_CANCEL); if (r.getSelectedButton() !== ui.Button.OK) throw new Error('İptal'); return r.getResponseText().trim(); };
+  try {
+    const u = ask('Yönetici oluştur (1/3)', 'Kullanıcı adı (ör. caner):');
+    const name = ask('Yönetici oluştur (2/3)', 'Ad Soyad:');
+    const pw = ask('Yönetici oluştur (3/3)', 'Şifre (en az 6 karakter):');
+    saveUser_({ u, name, role: 'yonetici', password: pw, active: true }, { u: 'e-tablo sahibi', role: 'yonetici' });
+    ui.alert('Yönetici oluşturuldu: ' + norm_(u) + '\nUygulamada bu bilgilerle giriş yapın.');
+  } catch (e) { if (e.message !== 'İptal') ui.alert('Olmadı: ' + e.message); }
+}
+function logoutAll() {
+  const props = PropertiesService.getScriptProperties(), all = props.getProperties();
+  Object.keys(all).forEach(k => { if (k.indexOf('S_') === 0) props.deleteProperty(k); });
+  SpreadsheetApp.getUi().alert('Tüm oturumlar kapatıldı; herkes yeniden giriş yapacak.');
+}
+
+function saveReport_(d, me) {
   const r = d.report, olc = sheet_('Olcumler', H_OLC), rap = sheet_('Raporlar', H_RAP);
   // eski ölçüm satırlarını sil (tekrar gönderim)
   const last = olc.getLastRow();
@@ -105,7 +216,7 @@ function saveReport_(d) {
   const folder = child_(sub_('Raporlar'), tag);
   const stamp = x => x && x.at ? `${x.name} (${Utilities.formatDate(new Date(x.at), Session.getScriptTimeZone(), 'dd.MM.yyyy HH:mm')})` : (x && x.name) || '';
   const row = [r.id, r.date, r.shift, r.operator, r.fixtureNo, r.partNo, r.partName, c.isEmriNo, c.kdNo, c.mamulKodu,
-    n.measured, n.ok, n.sartli, n.nok, r.decision, stamp(a.uretim), stamp(a.kalite), r.note, folder.getUrl(), new Date()];
+    n.measured, n.ok, n.sartli, n.nok, r.decision, stamp(a.uretim), stamp(a.kalite), r.note, folder.getUrl(), new Date(), me.name + ' (' + me.u + ')'];
   const rl = rap.getLastRow();
   const at = rl > 1 ? rap.getRange(2, 1, rl - 1, 1).getValues().findIndex(x => x[0] === r.id) : -1;
   if (at >= 0) rap.getRange(at + 2, 1, 1, row.length).setValues([row]); else rap.appendRow(row);

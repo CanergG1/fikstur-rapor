@@ -3,11 +3,18 @@
 import { db } from './db.js';
 import { statusOf, limits, STATUS_TEXT, reportCounts } from './tol.js';
 
-const URL_KEY = 'sheets-url', KEY_KEY = 'sheets-key';
+const URL_KEY = 'sheets-url', AUTH_KEY = 'auth';
 export const getUrl = () => localStorage.getItem(URL_KEY) || '';
 export const setUrl = u => localStorage.setItem(URL_KEY, u.trim());
-export const getKey = () => localStorage.getItem(KEY_KEY) || '';
-export const setKey = k => localStorage.setItem(KEY_KEY, k.trim());
+
+// Oturum: { token, exp, user: { u, name, role, roleText } }. Çevrimdışıyken de süresi bitene kadar geçerli.
+export function getAuth() {
+  try { const a = JSON.parse(localStorage.getItem(AUTH_KEY)); return a && a.token && a.exp > Date.now() ? a : null; } catch { return null; }
+}
+const setAuth = a => localStorage.setItem(AUTH_KEY, JSON.stringify(a));
+export const clearAuth = () => localStorage.removeItem(AUTH_KEY);
+export const me = () => getAuth()?.user || null;
+export const isAdmin = () => me()?.role === 'yonetici';
 
 async function parse(res) {
   const txt = await res.text();
@@ -16,19 +23,35 @@ async function parse(res) {
 }
 async function post(payload) {
   const url = getUrl(); if (!url) throw new Error('Bulut bağlantısı yok (Ayarlar)');
-  const res = await fetch(url, { method: 'POST', body: JSON.stringify({ ...payload, key: getKey() }) });
-  const j = await parse(res);
-  if (!j.ok) throw new Error(j.error || 'Sunucu hatası');
-  return j;
+  const token = getAuth()?.token || '';
+  const res = await fetch(url, { method: 'POST', body: JSON.stringify({ ...payload, token }) });
+  return check(await parse(res), !!token);
 }
 async function get(action) {
   const url = getUrl(); if (!url) throw new Error('Bulut bağlantısı yok (Ayarlar)');
-  const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}action=${action}&key=${encodeURIComponent(getKey())}`);
-  const j = await parse(res);
-  if (!j.ok) throw new Error(j.error || 'Sunucu hatası');
-  return j;
+  const token = getAuth()?.token || '';
+  const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}action=${action}&token=${encodeURIComponent(token)}`);
+  return check(await parse(res), !!token);
+}
+function check(j, hadToken) {
+  if (j.ok) return j;
+  if (j.auth && hadToken) { clearAuth(); dispatchEvent(new CustomEvent('auth-expired', { detail: j.error })); }
+  if (/Bilinmeyen işlem: (login|me|users|userSave)/.test(j.error || '')) throw new Error('Google tarafındaki kod eski: Apps Script\'e yeni Code.gs yapıştırılıp "Yeni sürüm" ile dağıtılmalı.');
+  throw new Error(j.error || 'Sunucu hatası');
 }
 export const ping = () => get('ping');
+
+export async function login(u, p) {
+  const j = await post({ action: 'login', u, p });
+  setAuth({ token: j.token, exp: j.exp, user: j.user });
+  return j.user;
+}
+export async function logout() {
+  try { if (navigator.onLine) await post({ action: 'logout' }); } catch { /* yine de çık */ }
+  clearAuth();
+}
+export const listUsers = async () => (await post({ action: 'users' })).users;
+export const saveUser = async user => (await post({ action: 'userSave', user })).users;
 
 export function buildRows(r, part) {
   const rows = [];
