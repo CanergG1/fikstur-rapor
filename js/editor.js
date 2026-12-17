@@ -38,7 +38,7 @@ function list() {
 function newForm() {
   el.innerHTML = `<section class="card"><h2>Yeni parça</h2>
     <label>Parça no *<input id="no" required></label>
-    <label>Parça adı *<input id="name" placeholder="ör. BMC Procity 52BYZ Ön Cam"></label>
+    <label>Parça adı *<input id="name" placeholder="ör. Ön cam"></label>
     <label>Müşteri<input id="cust"></label>
     <label>Rapordaki cam adedi<input id="cnt" type="number" value="10" min="1" max="30"></label>
     <label>Arka plan görseli (camın üstten fotoğrafı, çizim ekran görüntüsü veya form fotoğrafı)
