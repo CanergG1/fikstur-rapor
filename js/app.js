@@ -424,9 +424,10 @@ function connectCard() {
 }
 function bindConnect(after) {
   const tres = app.querySelector('#tres');
-  app.querySelector('#url').onchange = e => { sync.setUrl(e.target.value); tres.textContent = 'Kaydedildi'; };
+  const setu = () => { try { sync.setUrl(app.querySelector('#url').value); return true; } catch (e) { tres.innerHTML = `<span class="nokt">${esc(e.message)}</span>`; return false; } };
+  app.querySelector('#url').onchange = () => { if (setu()) tres.textContent = 'Kaydedildi'; };
   app.querySelector('#test').onclick = async () => {
-    sync.setUrl(app.querySelector('#url').value);
+    if (!setu()) return;
     tres.textContent = 'Deneniyor…';
     try { const j = await sync.ping(); tres.innerHTML = `<span class="okt">✓ Bağlandı: ${esc(j.name)}</span>`; after?.(); }
     catch (e) { tres.innerHTML = `<span class="nokt">${esc(e.message)}</span>`; }
@@ -553,7 +554,8 @@ async function usersView() {
 async function route() {
   const [, view, id] = location.hash.split('/');
   if (view === 'baglan' && id) { // #/baglan/<encodeURIComponent(exec adresi)> → tek dokunuşla bağlan
-    sync.setUrl(decodeURIComponent(id)); history.replaceState(null, '', '#/');
+    try { sync.setUrl(decodeURIComponent(id)); } catch (e) { toast(e.message, 'nok'); }
+    history.replaceState(null, '', '#/');
     try { const j = await sync.ping(); toast('Bağlandı: ' + j.name, 'ok'); } catch (e) { toast(e.message, 'nok'); }
     if (!sync.getAuth()) return loginView();
     background(); return home();

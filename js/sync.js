@@ -5,7 +5,16 @@ import { statusOf, limits, STATUS_TEXT, reportCounts } from './tol.js';
 
 const URL_KEY = 'sheets-url', AUTH_KEY = 'auth';
 export const getUrl = () => localStorage.getItem(URL_KEY) || '';
-export const setUrl = u => localStorage.setItem(URL_KEY, u.trim());
+// Yalnızca dağıtım adresi kabul edilir: https://script.google.com/macros/s/<id>/exec (Workspace: /a/<alan>/macros/…)
+// Tarayıcı adres çubuğundaki script.googleusercontent.com/…echo… adresi tek seferlik kopyadır; giriş/gönderim çalışmaz.
+export function checkUrl(u) {
+  u = (u || '').trim();
+  if (/googleusercontent\.com/.test(u)) throw new Error('Bu adres tarayıcının adres çubuğundan kopyalanmış (googleusercontent). Apps Script → Dağıt → Dağıtımları yönet ekranındaki "Web uygulaması" adresini kopyalayın: script.google.com/macros/s/…/exec');
+  if (/\/dev(\?|$)/.test(u)) throw new Error('Bu /dev ile biten deneme adresi. Dağıtımları yönet ekranındaki /exec ile biten adresi kullanın.');
+  if (!/^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(u.split('?')[0])) throw new Error('Adres şöyle olmalı: https://script.google.com/macros/s/…/exec');
+  return u.split('?')[0];
+}
+export const setUrl = u => localStorage.setItem(URL_KEY, checkUrl(u));
 
 // Oturum: { token, exp, user: { u, name, role, roleText } }. Çevrimdışıyken de süresi bitene kadar geçerli.
 export function getAuth() {
