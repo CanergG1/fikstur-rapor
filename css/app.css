@@ -91,3 +91,4 @@ table.grid th.nok { color:var(--nok); background:#fce8e6; } table.grid th.ok { c
 tr.selrow td { background:#e8f0fe; }
 table.grid tr[data-sel] { cursor:pointer; }
 a.btn { text-decoration:none; }
+details.card summary { cursor:pointer; padding:4px 0; }

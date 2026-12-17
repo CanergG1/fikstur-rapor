@@ -12,7 +12,7 @@ export async function sendToSheets(report, part) {
     if (statusOf(v, pt) === 'empty') return;
     const { lo, hi, clo, chi } = limits(pt);
     rows.push([report.id, report.date, report.shift, part.partNo, report.fixtureNo, i + 1, s.serial,
-      pt.id, pt.label, Number(v), lo, hi, clo, chi, STATUS_TEXT[statusOf(v, pt)], report.operator, s.refakatNo || '']);
+      pt.id, pt.label, Number(v), lo, hi, clo, chi, STATUS_TEXT[statusOf(v, pt)], report.operator, s.refakatNo || '', report.card?.isEmriNo || '', report.card?.mamulKodu || '']);
   }));
   await fetch(url, {
     method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' },

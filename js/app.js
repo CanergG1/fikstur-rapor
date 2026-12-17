@@ -18,9 +18,16 @@ function newReport(part) {
     partNo: part.partNo, date: today(), shift: '', operator: '', fixtureNo: '',
     samples: Array.from({ length: part.sampleCount }, () => ({ serial: '', refakatNo: '', uretimTarihi: '', values: {}, photoIds: [], docs: {} })),
     approvals: { uretim: { name: '', at: '' }, kalite: { name: '', at: '' } },
+    card: { ...emptyCard(), ...(part.cardDefaults || {}) },
     decision: '', note: '', cursor: { s: 0, p: 0 }, createdAt: new Date().toISOString(),
   };
 }
+// İş emri / refakat kartı alanları (rapor başına)
+const CARD_FIELDS = [['isEmriNo', 'İş emri no'], ['kdNo', 'KD no'], ['mamulKodu', 'Mamul kodu'],
+  ['teknikResim', 'Teknik resim'], ['mamulAdi', 'Mamul adı'], ['musteri', 'Müşteri'], ['kalinlik', 'Kalınlık'],
+  ['enBoy', 'En x Boy'], ['sipMiktari', 'Sipariş miktarı'], ['termin', 'Termin'], ['sipDetay', 'Sipariş detay'],
+  ['muhNotu', 'Mühendislik notu']];
+function emptyCard() { return Object.fromEntries(CARD_FIELDS.map(([k]) => [k, ''])); }
 const save = r => db.put('reports', r);
 const sampleStatus = (s, part) => {
   const st = part.points.map(pt => statusOf(s.values[pt.id], pt));
@@ -34,6 +41,7 @@ const DOC_KINDS = [['genel', 'Genel görünüm'], ['refakat', 'Refakat kartı'],
   ['yan', 'Yandan'], ['on', 'Önden / karşıdan'], ['alt', 'Alttan']];
 function migrate(r) { // eski raporlara yeni alanları ekle
   for (const s of r.samples) { s.docs ??= {}; s.refakatNo ??= ''; s.uretimTarihi ??= ''; }
+  r.card = { ...emptyCard(), ...(r.card || {}) };
   return r;
 }
 function suggestedDecision(r, part) {
@@ -69,7 +77,7 @@ async function home() {
     <section class="card"><h2>Raporlar</h2>
       ${reports.length ? reports.map(r => {
         const p = parts[r.partNo]; const w = p ? worst(r.samples.map(s => sampleStatus(s, p))) : '';
-        return `<div class="row"><a href="#/olcum/${r.id}">${esc(r.date)} · ${esc(p?.name ?? r.partNo)} ${r.shift ? '· ' + esc(r.shift) : ''}</a>
+        return `<div class="row"><a href="#/kayit/${r.id}">${esc(r.date)} · ${esc(p?.name ?? r.partNo)} ${r.card?.isEmriNo ? '· İE ' + esc(r.card.isEmriNo) : ''} ${r.shift ? '· ' + esc(r.shift) : ''}</a>
           <span>${w === 'nok' ? '<span class="badge nok">RED VAR</span>' : w === 'sartli' ? '<span class="badge sartli">ŞARTLI</span>' : ''} ${r.decision ? `<span class="badge">${esc(r.decision)}</span>` : ''}
           <button class="link" data-del="${r.id}">Sil</button></span></div>`;
       }).join('') : '<p>Henüz rapor yok.</p>'}
@@ -110,7 +118,7 @@ async function measure(r, part) {
       </div>
       <div class="navbtns"><button id="prev">◀ Önceki</button><button id="next">Sonraki ▶</button></div>
       <div class="row">
-        <label class="btn">📷 Fotoğraf (${sample.photoIds.length})<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
+        <label class="btn">📷 Fotoğraf (${sample.photoIds.length})<input id="photo" type="file" accept="image/*" multiple hidden></label>
       </div>
       <div class="thumbs" id="thumbs"></div>
     </section>`;
@@ -139,10 +147,12 @@ async function measure(r, part) {
   app.querySelector('#next').onclick = () => step(1);
   app.querySelector('#prev').onclick = () => step(-1);
   app.querySelector('#photo').onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
-    const id = `${r.id}-${s}-${Date.now()}`;
-    await db.put('photos', { id, blob: await downscale(f), pointId: pt.id });
-    sample.photoIds.push(id); await save(r); measure(r, part);
+    for (const [n, f] of [...e.target.files].entries()) {
+      const id = `${r.id}-${s}-${Date.now()}-${n}`;
+      await db.put('photos', { id, blob: await downscale(f), pointId: pt.id });
+      sample.photoIds.push(id);
+    }
+    await save(r); measure(r, part);
   };
   const th = app.querySelector('#thumbs');
   for (const id of sample.photoIds) {
@@ -217,12 +227,16 @@ async function output(r, part) {
       <header class="phead"><div><h1>FİKSTÜR ÖLÇÜM RAPORU</h1>${esc(part.customer || '')} — ${esc(part.name)}</div>
         <table class="meta"><tr><td>Parça No</td><td>${esc(part.partNo)}</td><td>Tarih</td><td>${esc(r.date)}</td></tr>
           <tr><td>Fikstür</td><td>${esc(r.fixtureNo)}</td><td>Vardiya</td><td>${esc(r.shift)}</td></tr>
-          <tr><td>Operatör</td><td>${esc(r.operator)}</td><td>Karar</td><td><b>${esc(r.decision)}</b></td></tr></table></header>
+          <tr><td>Operatör</td><td>${esc(r.operator)}</td><td>Karar</td><td><b>${esc(r.decision)}</b></td></tr>
+          <tr><td>İş emri</td><td>${esc(r.card.isEmriNo)}</td><td>KD</td><td>${esc(r.card.kdNo)}</td></tr>
+          <tr><td>Mamul kodu</td><td>${esc(r.card.mamulKodu)}</td><td>Teknik resim</td><td>${esc(r.card.teknikResim)}</td></tr>
+          <tr><td>Kalınlık</td><td>${esc(r.card.kalinlik)}</td><td>En x Boy</td><td>${esc(r.card.enBoy)}</td></tr></table></header>
       <div class="pbody"><div id="pdw"></div>${tableHTML(r, part)}</div>
       <p class="legend"><span class="ok">■ Kabul</span> <span class="sartli">■ Şartlı kabul</span> <span class="nok">■ Red</span></p>
       <table class="sign"><tr><th>Üretim Onay</th><th>Kalite Onay</th><th>Not</th></tr>
         <tr><td>${ap('uretim')}</td><td>${ap('kalite')}</td><td>${esc(r.note)}</td></tr></table>
       <div class="pphotos" id="pph"></div>
+      ${part.specs ? `<p class="pfoot">Çizim toleransları: ${part.specs.map(([a, b]) => `${esc(a)} ${esc(b)}`).join(' · ')}</p>` : ''}
       <footer class="pfoot">Rapor: ${esc(r.id)} · Nokta seti: ${esc(part.revision || '-')}</footer>
     </article>`;
   app.querySelector('#pdw').append(renderDrawing(part, { statuses: allStatuses }));
@@ -246,28 +260,34 @@ async function record(r, part) {
   app.innerHTML = `${reportNav(r, 'kayit')}
     <div class="samples">${r.samples.map((x, i) =>
       `<button data-s="${i}" class="${sampleStatus(x, part)} ${i === s ? 'on' : ''}">${i + 1}</button>`).join('')}</div>
-    <section class="card"><h2>Cam ${s + 1} — Refakat kartı bilgileri</h2>
+    <details class="card" ${r.card.isEmriNo ? '' : 'open'}><summary><b>İş emri kartı</b> ${esc(r.card.isEmriNo)} · ${esc(r.card.mamulKodu)}</summary>
+      <div class="grid3">${CARD_FIELDS.map(([k, t]) => `<label>${t}<input data-c="${k}" value="${esc(r.card[k])}"></label>`).join('')}</div>
+    </details>
+    <section class="card"><h2>Cam ${s + 1}</h2>
       <div class="grid3">
-        <label>Cam ID<input data-k="serial" value="${esc(sample.serial)}"></label>
+        <label>Cam ID / sıra no<input data-k="serial" value="${esc(sample.serial)}"></label>
         <label>Refakat kartı no<input data-k="refakatNo" value="${esc(sample.refakatNo)}"></label>
         <label>Üretim tarihi<input data-k="uretimTarihi" value="${esc(sample.uretimTarihi)}"></label>
       </div>
-      <small>Kart fotoğrafını çekin; bilgiler şimdilik elle ya da Claude oturumunda okunarak girilir.</small>
     </section>
     <section class="card"><h2>Fotoğraflar</h2><div class="docgrid">
       ${DOC_KINDS.map(([k, t]) => `<div class="doc"><div class="row"><b>${t}</b>
-        <label class="btn">📷 ${(sample.docs[k] || []).length}<input type="file" accept="image/*" capture="environment" data-doc="${k}" hidden></label></div>
+        <label class="btn">📷 ${(sample.docs[k] || []).length}<input type="file" accept="image/*" multiple data-doc="${k}" hidden></label></div>
         <div class="thumbs" data-th="${k}"></div></div>`).join('')}
     </div></section>
     <button id="go">Ölçüme geç ▶</button>`;
   app.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { r.cursor = { s: +b.dataset.s, p: 0 }; save(r).then(() => record(r, part)); });
   app.querySelectorAll('[data-k]').forEach(i => i.onchange = () => { sample[i.dataset.k] = i.value; save(r); });
+  app.querySelectorAll('[data-c]').forEach(i => i.onchange = () => { r.card[i.dataset.c] = i.value; save(r); });
   app.querySelector('#go').onclick = () => nav(`#/olcum/${r.id}`);
   app.querySelectorAll('[data-doc]').forEach(inp => inp.onchange = async () => {
-    const f = inp.files[0]; if (!f) return; const k = inp.dataset.doc;
-    const id = `${r.id}-${s}-${k}-${Date.now()}`;
-    await db.put('photos', { id, blob: await downscale(f), kind: k });
-    (sample.docs[k] ??= []).push(id); await save(r); record(r, part);
+    const k = inp.dataset.doc;
+    for (const [n, f] of [...inp.files].entries()) {
+      const id = `${r.id}-${s}-${k}-${Date.now()}-${n}`;
+      await db.put('photos', { id, blob: await downscale(f), kind: k });
+      (sample.docs[k] ??= []).push(id);
+    }
+    await save(r); record(r, part);
   });
   for (const [k] of DOC_KINDS) for (const id of sample.docs[k] || []) {
     const ph = await db.get('photos', id); if (!ph) continue;

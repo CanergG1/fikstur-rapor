@@ -1,6 +1,7 @@
 // Nokta editörü: parçayı telefonda oluştur, arka plan görseline dokunarak kritik noktaları koy, onayla.
 import { loadParts, savePart, deletePart, imageToDrawing, blankDrawing, DEFAULT_TOL } from './parts.js';
 import { renderDrawing } from './drawing.js';
+import { db } from './db.js';
 
 const el = document.getElementById('editor');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -13,8 +14,32 @@ const persist = async (text = 'Kaydedildi') => { await savePart(part); parts[par
 const renumber = () => part.points.forEach((p, i) => (p.id = i + 1));
 const unapprove = () => { part.approvedBy = ''; part.approvedAt = ''; };
 
-function router() {
+// Paket: { part, report? } ya da sadece part. Bağlantıyla gelirse #ice-aktar=<deflate-raw + base64url>
+async function importBundle(b) {
+  const p = b.part || b;
+  if (!p.partNo || !p.points) throw new Error('Geçersiz paket');
+  part = p; await persist('İçe aktarıldı');
+  if (b.report) {
+    const r = { ...b.report, id: `${p.partNo}-${Date.now().toString(36)}`, createdAt: new Date().toISOString() };
+    await db.put('reports', r);
+    location.replace(`index.html#/kayit/${r.id}`); return true;
+  }
+  location.hash = encodeURIComponent(p.partNo); return true;
+}
+async function decodeLink(s) {
+  const bin = Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const txt = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  return JSON.parse(txt);
+}
+
+async function router() {
   const h = decodeURIComponent(location.hash.slice(1));
+  if (h.startsWith('ice-aktar=')) {
+    el.innerHTML = '<p class="card">İçe aktarılıyor…</p>';
+    try { await importBundle(await decodeLink(h.slice(10))); }
+    catch (e) { el.innerHTML = `<p class="card">İçe aktarma başarısız: ${esc(e.message)}</p>`; }
+    return;
+  }
   if (h === 'yeni') return newForm();
   part = parts[h] ? structuredClone(parts[h]) : null;
   sel = null; addMode = part ? part.points.length === 0 : false; msg = '';
@@ -27,11 +52,10 @@ function list() {
     ${Object.values(parts).map(p => `<div class="row"><a href="#${encodeURIComponent(p.partNo)}"><b>${esc(p.name)}</b> <small>${esc(p.partNo)}</small></a>
       <small>${p.points.length} nokta · ${p.approvedBy ? '✔ onaylı' : '<span class="warn">onaysız</span>'}</small></div>`).join('') || '<p>Henüz parça yok.</p>'}
     </section>
-    <section class="card"><label class="btn">JSON'dan parça yükle<input type="file" accept="application/json" id="imp" hidden></label></section>`;
+    <section class="card"><label class="btn">Dosyadan parça yükle (.json)<input type="file" accept="application/json,.json" id="imp" hidden></label></section>`;
   el.querySelector('#imp').onchange = async e => {
-    const p = JSON.parse(await e.target.files[0].text());
-    if (!p.partNo || !p.points) return alert('Geçersiz dosya');
-    part = p; await persist(); location.hash = encodeURIComponent(p.partNo);
+    try { await importBundle(JSON.parse(await e.target.files[0].text())); }
+    catch (err) { alert('Geçersiz dosya: ' + err.message); }
   };
 }
 

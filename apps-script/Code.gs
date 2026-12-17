@@ -1,7 +1,7 @@
 // Google Sheets'e rapor kaydı. Kurulum: README.md → "Google Sheets".
 // Aynı rapor tekrar gönderilirse eski satırları silinip yenileri yazılır.
 const HEADERS = ['Rapor ID','Tarih','Vardiya','Parça No','Fikstür','Cam No','Seri No','Nokta','Nokta Adı',
-  'Değer','Alt Sınır','Üst Sınır','Şartlı Alt','Şartlı Üst','Sonuç','Operatör','Refakat No'];
+  'Değer','Alt Sınır','Üst Sınır','Şartlı Alt','Şartlı Üst','Sonuç','Operatör','Refakat No','İş Emri','Mamul Kodu'];
 
 function doPost(e) {
   const d = JSON.parse(e.postData.contents);

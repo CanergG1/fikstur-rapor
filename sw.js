@@ -1,5 +1,5 @@
 // Ağ öncelikli, çevrimdışıyken önbellekten. Dosya ekleyince CACHE sürümünü artırın.
-const CACHE = 'fikstur-v3';
+const CACHE = 'fikstur-v4';
 const SHELL = ['./', 'index.html', 'editor.html', 'css/app.css', 'js/app.js', 'js/db.js',
   'js/drawing.js', 'js/parts.js', 'js/tol.js', 'js/sheets.js', 'js/editor.js', 'parts/index.json'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))));
