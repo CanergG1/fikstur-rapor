@@ -451,8 +451,8 @@ function loginView(note = '') {
       </form>
       <p class="muted" id="lmsg"></p>
       <small class="muted">Hesabınız yoksa yöneticinizden isteyin.</small></section>
-    <details class="card"><summary>Bağlantı adresi</summary>${connectCard()}</details>` });
-  bindConnect();
+    ${sync.isDefaultUrl() ? '' : `<details class="card"><summary>Bağlantı adresi</summary>${connectCard()}</details>`}` });
+  if (!sync.isDefaultUrl()) bindConnect();
   app.querySelector('#lf').onsubmit = async e => {
     e.preventDefault();
     const b = app.querySelector('#lb'), m = app.querySelector('#lmsg');
@@ -474,15 +474,15 @@ function settings() {
       <div class="row"><div><b>${esc(who.name)}</b><br><small class="muted">${esc(who.u)} · ${esc(who.roleText || who.role)}</small></div>
         <button class="ghost" id="logout">Çıkış yap</button></div>
       ${sync.isAdmin() ? '<a class="btn block" href="#/kullanicilar">👥 Kullanıcı yönetimi</a>' : ''}</section>
-    ${connectCard()}
     <section class="card"><button class="ghost block" id="pull">Parçaları buluttan al</button>
-      ${sync.isAdmin() ? `<button class="ghost block" id="share">Bu telefona bağlantı linki kopyala</button>
-      <small class="muted">Linki yeni telefona gönderin; dokununca bağlanır, sonra kullanıcı kendi şifresiyle girer.</small>` : ''}</section>
+      ${sync.isAdmin() ? `<button class="ghost block" id="share">Uygulama linkini paylaş</button>
+      <small class="muted">Kişi linki açar, kendi kullanıcı adı ve şifresiyle girer. Telefonda Paylaş → "Ana Ekrana Ekle" ile uygulama gibi kullanılır.</small>` : ''}</section>
+    ${sync.isAdmin() ? `<details class="card"><summary>Gelişmiş: Google bağlantı adresi</summary>${connectCard()}</details>` : ''}
     <section class="card"><h3>Varsayılanlar (yeni raporlara otomatik)</h3><div class="grid2">
       <label>Vardiya<input data-p="shift" value="${esc(p.shift || '')}"></label>
       <label>Fikstür no<input data-p="fixtureNo" value="${esc(p.fixtureNo || '')}"></label></div>
       <small class="muted">Operatör adı giriş yapan kullanıcıdan alınır.</small></section>` });
-  bindConnect();
+  if (sync.isAdmin()) bindConnect();
   app.querySelector('#logout').onclick = async () => {
     if (!confirm('Çıkış yapılsın mı? Gönderilmemiş raporlar telefonda kalır.')) return;
     await sync.logout(); history.replaceState(null, '', '#/'); loginView();
@@ -493,7 +493,7 @@ function settings() {
   };
   const sh = app.querySelector('#share');
   if (sh) sh.onclick = async () => {
-    const link = `${location.origin}${location.pathname}#/baglan/${encodeURIComponent(sync.getUrl())}`;
+    const link = sync.isDefaultUrl() ? `${location.origin}${location.pathname}` : `${location.origin}${location.pathname}#/baglan/${encodeURIComponent(sync.getUrl())}`;
     try { if (navigator.share) await navigator.share({ title: 'Fikstür Kontrol', url: link }); else { await navigator.clipboard.writeText(link); toast('Link kopyalandı', 'ok'); } }
     catch { prompt('Bağlantı linki:', link); }
   };

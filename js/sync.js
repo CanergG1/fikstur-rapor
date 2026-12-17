@@ -1,10 +1,12 @@
 // Google Apps Script bağlantısı (apps-script/Code.gs). Rapor → Sheets, fotoğraf → Drive, parçalar → Drive (paylaşım).
 // İstekler "simple request" (text/plain) olduğu için yanıt okunabilir: gönderim gerçekten doğrulanır.
 import { db } from './db.js';
+import { DEFAULT_URL } from './config.js';
 import { statusOf, limits, STATUS_TEXT, reportCounts } from './tol.js';
 
 const URL_KEY = 'sheets-url', AUTH_KEY = 'auth';
-export const getUrl = () => localStorage.getItem(URL_KEY) || '';
+export const getUrl = () => localStorage.getItem(URL_KEY) || DEFAULT_URL;
+export const isDefaultUrl = () => getUrl() === DEFAULT_URL;
 // Yalnızca dağıtım adresi kabul edilir: https://script.google.com/macros/s/<id>/exec (Workspace: /a/<alan>/macros/…)
 // Tarayıcı adres çubuğundaki script.googleusercontent.com/…echo… adresi tek seferlik kopyadır; giriş/gönderim çalışmaz.
 export function checkUrl(u) {
@@ -14,7 +16,9 @@ export function checkUrl(u) {
   if (!/^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(u.split('?')[0])) throw new Error('Adres şöyle olmalı: https://script.google.com/macros/s/…/exec');
   return u.split('?')[0];
 }
-export const setUrl = u => localStorage.setItem(URL_KEY, checkUrl(u));
+// Daha önce kaydedilmiş hatalı adres (ör. googleusercontent kopyası) varsa temizle → varsayılan adres kullanılır
+try { const u = localStorage.getItem(URL_KEY); if (u && checkUrl(u) !== u) localStorage.removeItem(URL_KEY); } catch { localStorage.removeItem(URL_KEY); }
+export const setUrl = u => { u = checkUrl(u); if (u === DEFAULT_URL) localStorage.removeItem(URL_KEY); else localStorage.setItem(URL_KEY, u); };
 
 // Oturum: { token, exp, user: { u, name, role, roleText } }. Çevrimdışıyken de süresi bitene kadar geçerli.
 export function getAuth() {

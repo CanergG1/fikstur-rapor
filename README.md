@@ -67,7 +67,7 @@ Uygulama giriş yapmadan açılmaz. Kontrol Google tarafında (Apps Script) yap�
 - **Şifreler:** Düz metin olarak saklanmaz; "Kullanicilar" sayfasında tuzlu SHA-256 özeti tutulur. Art arda 5 hatalı denemede giriş 10 dakika kilitlenir.
 - **Oturum:** 30 gün geçerlidir ve çevrimdışıyken de çalışır. Şifre değişince ya da hesap kapanınca o kişinin oturumları kapanır.
 - **Kayıt bilgisi:** Raporlarda operatör adı ve "Gönderen" bilgisi giriş yapan kullanıcıdan alınır. Nokta setini onaylayan da giriş yapan kullanıcıdır.
-- **Yeni telefon:** Yönetici **Ayarlar → Bu telefona bağlantı linki kopyala** ile linki gönderir. Yeni telefonda linke dokunulur, sonra kişi kendi kullanıcı adı ve şifresiyle girer.
+- **Yeni telefon:** Google bağlantı adresi `js/config.js` içinde tanımlı; uygulama otomatik bağlanır. Kişiye yalnızca site adresi gönderilir, kişi kendi kullanıcı adı ve şifresiyle girer. Telefonda Paylaş → "Ana Ekrana Ekle" ile uygulama gibi kullanılır.
 
 ## Gizlilik
 Bu depo herkese açıktır ve sadece uygulama kodunu içerir. Parça çizimleri, iş emirleri, ölçümler ve fotoğraflar telefonda (IndexedDB) ve sizin Google hesabınızda tutulur.
