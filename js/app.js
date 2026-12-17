@@ -454,6 +454,11 @@ function settings() {
 async function route() {
   const [, view, id] = location.hash.split('/');
   if (view === 'ayarlar') return settings();
+  if (view === 'baglan' && id) { // #/baglan/<encodeURIComponent(exec adresi)> → tek dokunuşla bağlan
+    sync.setUrl(decodeURIComponent(id)); history.replaceState(null, '', '#/ayarlar'); settings();
+    try { const j = await sync.ping(); toast('Bağlandı: ' + j.name, 'ok'); background(); } catch (e) { toast(e.message, 'nok'); }
+    return;
+  }
   if (!view || !id) return home();
   const r = await db.get('reports', id);
   const part = r && parts[r.partNo];
