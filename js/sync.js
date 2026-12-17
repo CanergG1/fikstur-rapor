@@ -16,6 +16,14 @@ export const clearAuth = () => localStorage.removeItem(AUTH_KEY);
 export const me = () => getAuth()?.user || null;
 export const isAdmin = () => me()?.role === 'yonetici';
 
+// Google'a hiç ulaşılamazsa (yanlış adres, dağıtım herkese açık değil, internet yok) anlaşılır mesaj ver
+async function call(url, opts) {
+  try { return await fetch(url, opts); }
+  catch {
+    if (!navigator.onLine) throw new Error('İnternet bağlantısı yok.');
+    throw new Error('Google\'a ulaşılamadı. Bağlantı adresi /exec ile bitmeli ve dağıtımda "Erişimi olan: Herkes" seçili olmalı. Adresi tarayıcıda açınca {"ok":true…} görünmeli.');
+  }
+}
 async function parse(res) {
   const txt = await res.text();
   try { return JSON.parse(txt); }
@@ -24,13 +32,13 @@ async function parse(res) {
 async function post(payload) {
   const url = getUrl(); if (!url) throw new Error('Bulut bağlantısı yok (Ayarlar)');
   const token = getAuth()?.token || '';
-  const res = await fetch(url, { method: 'POST', body: JSON.stringify({ ...payload, token }) });
+  const res = await call(url, { method: 'POST', body: JSON.stringify({ ...payload, token }) });
   return check(await parse(res), !!token);
 }
 async function get(action) {
   const url = getUrl(); if (!url) throw new Error('Bulut bağlantısı yok (Ayarlar)');
   const token = getAuth()?.token || '';
-  const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}action=${action}&token=${encodeURIComponent(token)}`);
+  const res = await call(`${url}${url.includes('?') ? '&' : '?'}action=${action}&token=${encodeURIComponent(token)}`);
   return check(await parse(res), !!token);
 }
 function check(j, hadToken) {
