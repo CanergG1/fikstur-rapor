@@ -31,3 +31,20 @@ export function worst(list) {
   if (list.includes('ok')) return 'ok';
   return 'empty';
 }
+
+// Cam (örnek) sonucu: nok > sartli > ok; eksik ölçümlü ama sorunsuz cam = partial
+export function sampleStatus(s, part) {
+  const st = part.points.map(pt => statusOf(s.values[pt.id], pt));
+  const w = worst(st);
+  if (w === 'nok' || w === 'sartli') return w;
+  if (st.every(x => x === 'ok')) return 'ok';
+  return w === 'ok' ? 'partial' : 'empty';
+}
+export function reportCounts(r, part) {
+  const st = r.samples.map(s => sampleStatus(s, part));
+  const n = k => st.filter(x => x === k).length;
+  const filled = r.samples.reduce((a, s) => a + part.points.filter(pt => statusOf(s.values[pt.id], pt) !== 'empty').length, 0);
+  return { ok: n('ok'), sartli: n('sartli'), nok: n('nok'), partial: n('partial'),
+    measured: st.filter(x => x !== 'empty').length, filled, total: part.points.length * r.samples.length,
+    worst: worst(st) };
+}

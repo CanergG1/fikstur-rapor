@@ -2,16 +2,18 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Nokta Editörü — Fikstür Kontrol</title>
+<link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-<header class="topbar">
-  <a href="index.html" class="brand">← Fikstür Kontrol</a>
-  <span class="topbtn">Nokta Editörü</span>
+<header class="top">
+  <a class="back" href="index.html" aria-label="Ana sayfa">‹</a>
+  <div class="ttl"><b>Nokta editörü</b><small>Parça, çizim ve kontrol noktaları</small></div>
 </header>
-<main id="editor"></main>
+<main class="view" id="editor"></main>
 <script type="module" src="js/editor.js"></script>
 </body>
 </html>

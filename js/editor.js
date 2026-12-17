@@ -2,6 +2,7 @@
 import { loadParts, savePart, deletePart, imageToDrawing, blankDrawing, DEFAULT_TOL } from './parts.js';
 import { renderDrawing } from './drawing.js';
 import { db } from './db.js';
+import * as sync from './sync.js';
 
 const el = document.getElementById('editor');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,7 +11,7 @@ const TYPES = [['bukum_baslangic', 'Büküm başlangıcı'], ['bukum_bitis', 'B�
 let parts = await loadParts();
 let part = null, sel = null, addMode = false, msg = '';
 
-const persist = async (text = 'Kaydedildi') => { await savePart(part); parts[part.partNo] = { ...part, _source: 'cihaz' }; msg = text; };
+const persist = async (text = 'Kaydedildi') => { part.updatedAt = new Date().toISOString(); await savePart(part); parts[part.partNo] = { ...part, _source: 'cihaz' }; msg = text; };
 const renumber = () => part.points.forEach((p, i) => (p.id = i + 1));
 const unapprove = () => { part.approvedBy = ''; part.approvedAt = ''; };
 
@@ -88,7 +89,7 @@ function render() {
     <section class="card"><div class="row"><a href="#">← Parçalar</a><b>${esc(part.name)}</b><small>${esc(part.partNo)}</small></div>
       <div class="row">
         <button id="add" class="${addMode ? 'on' : ''}">${addMode ? '● Ekleme açık: görsele dokun' : '+ Nokta ekle'}</button>
-        <button id="approve">${part.approvedBy ? '✔ ' + esc(part.approvedBy) + ' ' + esc(part.approvedAt) : 'Nokta setini onayla'}</button>
+        <button id="approve" class="primary">${part.approvedBy ? '✔ ' + esc(part.approvedBy) + ' ' + esc(part.approvedAt) : 'Nokta setini onayla'}</button>
       </div>
       <small>${addMode ? 'Her dokunuş yeni nokta ekler. Bitince butona tekrar basın.' : 'Noktaya dokun: seç / düzenle. Sürükle: taşı.'}</small>
       <span class="ok-msg">${esc(msg)}</span></section>
@@ -132,6 +133,11 @@ function render() {
     part.approvedBy = who; part.approvedAt = new Date().toLocaleDateString('sv-SE');
     part.revision = String((+part.revision || 0) + 1);
     await persist('Onaylandı'); render();
+    if (sync.getUrl()) {
+      try { await sync.pushPart(part); msg = 'Onaylandı ve buluta kaydedildi (diğer telefonlar alabilir)'; }
+      catch (e) { msg = 'Onaylandı; buluta kaydedilemedi: ' + e.message; }
+      render();
+    }
   };
   el.querySelectorAll('[data-sel]').forEach(tr => tr.onclick = () => { sel = +tr.dataset.sel; addMode = false; render(); });
   if (sp) {
