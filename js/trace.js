@@ -155,8 +155,21 @@ function buildDrawing(lines, main, { title = '', en, boy, fixAspect }) {
 }
 
 // ---------- arayüz ----------
-export function openTracer(el, { part, onDone, onCancel }) {
-  const st = { canvas: null, poly: [], auto: [], corners: [], snap: true, zoom: 1 };
+// Araçla üretilmiş çizimden ana konturu ve ölçüleri geri oku (düzenleme için)
+export function parseTraced(drawing) {
+  const u = drawing?.dataUrl || '';
+  if (!u.startsWith('data:image/svg+xml')) return null;
+  const svg = decodeURIComponent(u.slice(u.indexOf(',') + 1));
+  const m = svg.match(/<path d="M([^"]+?) Z" fill="none" stroke="#1d2b3a"/);
+  if (!m) return null;
+  const poly = m[1].split(' L').map(t => t.trim().split(/\s+/).map(Number));
+  if (poly.length < 3 || poly.some(p => p.length !== 2 || p.some(isNaN))) return null;
+  const mm = [...svg.matchAll(/>([\d.]+) mm</g)].map(x => +x[1]);
+  return { poly, en: mm[0] || 0, boy: mm[1] || 0, w: drawing.w, h: drawing.h };
+}
+// edit: { canvas, poly, en, boy, photo } verilirse mevcut çizim düzenlenir
+export function openTracer(el, { part, edit, onDone, onCancel }) {
+  const st = { canvas: null, poly: [], auto: [], corners: [], snap: true, zoom: 1, photo: false };
   el.innerHTML = `
     <section class="card"><h2>Teknik resimden çizim</h2>
       <p class="muted">${esc(part.name)} · ${esc(part.partNo)}</p>
@@ -171,7 +184,7 @@ export function openTracer(el, { part, onDone, onCancel }) {
         <label>Cam eni (mm, isteğe bağlı)<input id="en" inputmode="decimal" placeholder="ör. 2808"></label>
         <label>Cam boyu (mm, isteğe bağlı)<input id="boy" inputmode="decimal" placeholder="ör. 1558"></label></div>
       <small class="muted">En/boy girerseniz çizimin oranı bu ölçülere göre düzeltilir ve ölçüler çizime yazılır.</small>
-      ${part.points.length ? '<p class="warn">Bu parçada noktalar var; yeni çizime oransal taşınır, yerlerini kontrol edin.</p>' : ''}
+      ${part.points.length ? '<p class="warn">Bu parçada noktalar var; yeni çizimde camın aynı yerine taşınır, yine de kontrol edin.</p>' : ''}
       <button class="primary block big" id="make">Çizimi oluştur</button></section>
     <button class="link" id="cancel">Vazgeç</button>`;
   const $ = q => el.querySelector(q), box = $('#trbox'), tools = $('#tools'), msg = t => ($('#tst').innerHTML = t);
@@ -190,7 +203,7 @@ export function openTracer(el, { part, onDone, onCancel }) {
       const { cv } = await loadCV(); msg('Kağıt düzleştiriliyor…');
       await new Promise(r => setTimeout(r, 30));
       const r = detect(cv, cnv);
-      st.canvas = r.canvas; st.auto = r.poly; st.poly = []; st.zoom = 1;
+      st.canvas = r.canvas; st.auto = r.poly; st.poly = []; st.zoom = 1; st.photo = true;
       st.corners = cornersOf(cv, st.canvas);
       const b = st.auto.length > 2 ? bbox(st.auto) : null;
       if (b ? b.h > b.w : st.canvas.height > st.canvas.width) rot(-1); // camlar yatay: dikey çıktıysa çevir
@@ -200,6 +213,16 @@ export function openTracer(el, { part, onDone, onCancel }) {
     } catch (err) { msg(`<span class="nokt">${esc(err.message)}</span>`); return; }
     $('#opts').hidden = false; draw();
   };
+  if (edit) (async () => {
+    st.canvas = edit.canvas; st.poly = edit.poly.map(p => [...p]); st.photo = !!edit.photo;
+    $('#en').value = edit.en || ''; $('#boy').value = edit.boy || '';
+    $('#pick').className = 'ghost block'; $('#pick').firstChild.textContent = 'Yeni fotoğrafla baştan çiz';
+    $('#make').textContent = 'Değişiklikleri kaydet';
+    msg('<b>Çizimi düzenliyorsunuz.</b> Köşeyi sürükleyin, basılı tutarak silin, boş yere dokunarak ekleyin.' +
+      (st.photo ? '' : ' Teknik resim fotoğrafı bu telefonda yok; mevcut çizimin üstünde düzenliyorsunuz.'));
+    $('#opts').hidden = false; draw();
+    try { const { cv } = await loadCV(); st.corners = cornersOf(cv, st.canvas); } catch { /* yapışmasız devam */ }
+  })();
   function rot(dir) {
     const W = st.canvas.width, H = st.canvas.height;
     st.canvas = rotateCanvas(st.canvas, dir); st.zoom = 1;
@@ -341,7 +364,7 @@ export function openTracer(el, { part, onDone, onCancel }) {
     if (!st.canvas) return msg('<span class="nokt">Önce teknik resmin fotoğrafını seçin.</span>');
     if (st.poly.length < 3) return msg('<span class="nokt">En az 3 köşe gerekli.</span>');
     const out = buildDrawing([], st.poly, { title: `${part.partNo} · ${part.name}`, en, boy, fixAspect: true });
-    onDone(out.drawing, null);
+    onDone(out.drawing, null, { canvas: st.canvas, photo: st.photo, poly: st.poly.map(p => [...p]), en, boy, mainNorm: out.mainNorm });
   };
 }
 function toLocal(svg, e) {

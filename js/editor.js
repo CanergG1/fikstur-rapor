@@ -1,9 +1,9 @@
 // Nokta editörü: parçayı telefonda oluştur, arka plan görseline dokunarak kritik noktaları koy, onayla.
-import { loadParts, savePart, deletePart, imageToDrawing, blankDrawing, DEFAULT_TOL } from './parts.js';
+import { loadParts, savePart, deletePart, imageToDrawing, blankDrawing, drawingSrc, DEFAULT_TOL } from './parts.js';
 import { renderDrawing } from './drawing.js';
 import { db } from './db.js';
 import * as sync from './sync.js';
-import { openTracer } from './trace.js';
+import { openTracer, parseTraced } from './trace.js';
 
 if (!sync.getUrl() || !sync.getAuth()) { location.replace('index.html'); await new Promise(() => {}); }
 addEventListener('auth-expired', () => location.replace('index.html'));
@@ -104,19 +104,67 @@ function newForm() {
   el.querySelector('#blank').onclick = () => create('blank');
 }
 
-function tracer() {
+const traceKey = () => 'trace:' + part.partNo;
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Görsel açılamadı')); i.src = src; });
+const bboxN = pts => { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x || 1, h: Math.max(...ys) - y || 1 }; };
+const outlineNorm = d => { const t = parseTraced(d); return t ? t.poly.map(([x, y]) => [x / t.w, y / t.h]) : null; };
+// düzenlenebilir mi: araçla çizilmiş ya da teknik resim fotoğrafı kayıtlı
+const canEdit = () => !!parseTraced(part.drawing);
+
+// Düzenleme için başlangıç: kayıtlı teknik resim fotoğrafı + köşeler; yoksa mevcut çizimin kendisi
+async function editState() {
+  const ph = await db.get('photos', traceKey()), t = part.trace, parsed = parseTraced(part.drawing);
+  if (ph && t?.poly?.length > 2) {
+    const img = await loadImg(URL.createObjectURL(ph.blob)), c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0);
+    return { canvas: c, poly: t.poly, en: t.en, boy: t.boy, photo: true };
+  }
+  if (!parsed) return null;
+  const img = await loadImg(part.drawing.dataUrl), c = document.createElement('canvas');
+  c.width = parsed.w; c.height = parsed.h; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return { canvas: c, poly: parsed.poly, en: parsed.en, boy: parsed.boy, photo: false };
+}
+
+async function tracer(edit = null) {
   history.replaceState(null, '', '#' + encodeURIComponent(part.partNo));
+  if (edit === true) {
+    try { edit = await editState(); } catch (e) { edit = null; }
+    if (!edit) return alert('Bu çizim düzenlenemiyor (araçla çizilmemiş). "Teknik resimden çizim" ile yeniden çizebilirsiniz.');
+  }
+  const oldOut = outlineNorm(part.drawing);
   openTracer(el, {
-    part,
+    part, edit,
     onCancel: () => { addMode = !part.points.length; render(); },
-    onDone: async (drawing, points) => {
+    onDone: async (drawing, points, tr) => {
       const { _dir } = part; part.drawing = drawing; part._dir = _dir;
       if (points) part.points = points;
+      // noktaları camın aynı yerine taşı (eski kontur kutusu → yeni kontur kutusu)
+      if (!points && oldOut && tr?.mainNorm && part.points.length) {
+        const a = bboxN(oldOut), b = bboxN(tr.mainNorm);
+        for (const p of part.points) { p.x = +(b.x + (p.x - a.x) / a.w * b.w).toFixed(4); p.y = +(b.y + (p.y - a.y) / a.h * b.h).toFixed(4); }
+      }
+      if (tr) {
+        part.trace = { poly: tr.poly, en: tr.en, boy: tr.boy };
+        if (tr.photo) { const blob = await new Promise(r => tr.canvas.toBlob(r, 'image/jpeg', 0.85)); await db.put('photos', { id: traceKey(), blob }); }
+      }
       unapprove(); sel = null; addMode = !part.points.length;
-      await persist(points ? `Çizim oluşturuldu, ${points.length} nokta önerildi` : 'Çizim oluşturuldu'); render();
+      await persist(edit ? 'Çizim güncellendi' : 'Çizim oluşturuldu'); render();
     },
   });
 }
+
+// Fotoğraf arka planı 90° döndür; noktalar da birlikte döner
+async function rotateBg(dir) {
+  const img = await loadImg(drawingSrc(part)), c = document.createElement('canvas'), g = c.getContext('2d');
+  const W = part.drawing.w, H = part.drawing.h; c.width = H; c.height = W;
+  if (dir < 0) { g.translate(0, W); g.rotate(-Math.PI / 2); } else { g.translate(H, 0); g.rotate(Math.PI / 2); }
+  g.drawImage(img, 0, 0, W, H);
+  const { _dir } = part; part.drawing = { dataUrl: c.toDataURL('image/jpeg', 0.85), w: H, h: W }; part._dir = _dir;
+  for (const p of part.points) [p.x, p.y] = dir < 0 ? [p.y, +(1 - p.x).toFixed(4)] : [+(1 - p.y).toFixed(4), p.x];
+  unapprove(); await persist('Görsel döndürüldü'); render();
+}
+const isPhotoBg = () => !(part.drawing?.dataUrl || part.drawing?.src || '').match(/^data:image\/svg|\.svg$/i);
 async function removePoint(id) {
   if (!confirm(`Nokta ${id} silinsin mi?`)) return;
   part.points = part.points.filter(p => p.id !== id); renumber(); sel = null; unapprove();
@@ -150,7 +198,9 @@ function render() {
       <tbody>${part.points.map(p => `<tr data-sel="${p.id}" class="${p.id === sel ? 'selrow' : ''}"><td>${p.id}</td>
         <td>${p.tolMinus} / +${p.tolPlus}</td><td>${p.condMinus ?? '-'} / +${p.condPlus ?? '-'}</td><td class="delc"><button class="del" data-del="${p.id}" aria-label="Nokta ${p.id} sil">−</button></td></tr>`).join('')}</tbody></table></section>
     <section class="card row">
-      <button id="trace" class="primary">Teknik resimden çizim</button>
+      ${canEdit() ? '<button id="retrace" class="primary">✏️ Çizimi düzenle</button>' : ''}
+      ${isPhotoBg() ? '<span class="rotbtns"><button id="rl" aria-label="Fotoğrafı sola döndür">⟲ Döndür</button><button id="rr" aria-label="Fotoğrafı sağa döndür">⟳ Döndür</button></span>' : ''}
+      <button id="trace" class="${canEdit() ? 'ghost' : 'primary'}">${canEdit() ? 'Yeniden çiz' : 'Teknik resimden çizim'}</button>
       <label class="ghost">Fotoğrafı arka plan yap<input id="img" type="file" accept="image/*" hidden></label>
       <button id="dl">JSON indir (paylaş/yedek)</button>
       <button class="link danger" id="del">Parçayı cihazdan sil</button></section>`;
@@ -184,7 +234,12 @@ function render() {
   };
   el.querySelectorAll('[data-sel]').forEach(tr => tr.onclick = () => { sel = +tr.dataset.sel; addMode = false; render(); });
   el.querySelectorAll('[data-del]').forEach(b => b.onclick = e => { e.stopPropagation(); removePoint(+b.dataset.del); });
-  $('#trace').onclick = tracer;
+  $('#trace').onclick = () => {
+    if (canEdit() && !confirm('Çizim baştan yapılacak. Sadece düzeltme yapacaksanız "Çizimi düzenle"yi kullanın. Devam?')) return;
+    tracer();
+  };
+  if ($('#retrace')) $('#retrace').onclick = () => tracer(true);
+  if ($('#rl')) { $('#rl').onclick = () => rotateBg(-1); $('#rr').onclick = () => rotateBg(1); }
   if (sp) {
     el.querySelectorAll('.ptedit [data-k]').forEach(inp => inp.onchange = async () => {
       const k = inp.dataset.k;
@@ -215,7 +270,7 @@ function render() {
   };
   $('#del').onclick = async () => {
     if (!confirm('Parça bu cihazdan silinsin mi? (Hazır dosya sürümü varsa o geri gelir.)')) return;
-    await deletePart(part.partNo); parts = await loadParts(); location.hash = '';
+    await deletePart(part.partNo); await db.del('photos', traceKey()); parts = await loadParts(); location.hash = '';
   };
 }
 router();

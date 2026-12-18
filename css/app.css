@@ -329,3 +329,4 @@ table.meta th { background: #f3f5f8; font-weight: 600; width: 22%; }
   .pphotos:empty { display: none; }
   .sheet > header, .pbody, table.sign { break-inside: avoid; }
 }
+.rotbtns { display: inline-flex; gap: 6px; }
