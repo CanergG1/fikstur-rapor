@@ -330,3 +330,10 @@ table.meta th { background: #f3f5f8; font-weight: 600; width: 22%; }
   .sheet > header, .pbody, table.sign { break-inside: avoid; }
 }
 .rotbtns { display: inline-flex; gap: 6px; }
+/* Cam arama ve cam sayfası */
+input.search { width: 100%; font-size: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); margin: 0 0 10px; background: var(--card); }
+.part { display: block; }
+.part .pmain { display: grid; grid-template-columns: 96px 1fr; gap: 12px; color: inherit; text-decoration: none; margin-bottom: 10px; }
+.part[hidden] { display: none; }
+p.small { font-size: 12px; padding: 8px 14px; margin: 0; }
+#pdraw svg { width: 100%; height: auto; }

@@ -96,7 +96,8 @@ export async function sendReport(r, part, { photos = true, onProgress = () => {}
       id: r.id, date: r.date, shift: r.shift, operator: r.operator, fixtureNo: r.fixtureNo,
       partNo: part.partNo || r.partNo, partName: part.name || r.partNo, card: r.card,
       decision: r.decision || (r.completed ? '' : 'Devam ediyor'), note: r.note,
-      approvals: r.approvals, counts: { measured: c.measured, ok: c.ok, sartli: c.sartli, nok: c.nok } } });
+      approvals: r.approvals, counts: { measured: c.measured, ok: c.ok, sartli: c.sartli, nok: c.nok } },
+      full: fullOf(r, part) });
     if (photos) {
       const list = [];
       r.samples.forEach((s, i) => {
@@ -109,7 +110,8 @@ export async function sendReport(r, part, { photos = true, onProgress = () => {}
         await post({ action: 'photo', folderId: j.folderId, name, dataUrl: await blobToDataUrl(ph.blob) });
       }
     }
-    r.sync = { state: 'sent', at: new Date().toISOString(), folderUrl: j.folderUrl, rows: j.rows };
+    r.sync = { state: 'sent', at: new Date().toISOString(), folderUrl: j.folderUrl, rows: j.rows, full: !!j.full };
+    if (j.full) localStorage.setItem('srv-full', '1');
   } catch (e) {
     r.sync = { state: 'error', msg: e.message, at: new Date().toISOString() };
     throw e;
@@ -129,7 +131,9 @@ let flushing = false;
 export const needsSync = r => {
   const st = r.sync?.state || 'none';
   if (st === 'sending') return Date.now() - Date.parse(r.sync.at || 0) > 120000; // yarıda kalmış gönderim
-  return st !== 'sent';
+  // eski sürümle gönderilmiş: Google kodu güncellenince bir kez tam hâliyle yeniden gönder (herkes açabilsin)
+  if (st === 'sent') return !r.sync.full && localStorage.getItem('srv-full') === '1';
+  return true;
 };
 export async function flush(parts, { photos = true } = {}) {
   if (!getUrl() || !getAuth() || !navigator.onLine || flushing) return 0;
@@ -138,7 +142,8 @@ export async function flush(parts, { photos = true } = {}) {
     for (const r of await db.all('reports')) {
       if (!needsSync(r) || tomb.has(r.id)) continue;
       const part = parts[r.partNo] || r.partSnap || { partNo: r.partNo, name: r.partNo, points: [] };
-      try { await sendReport(r, part, { photos: photos && !!r.completed }); n++; } catch { /* sonra tekrar denenir */ }
+      const upgrade = r.sync?.state === 'sent'; // yalnızca tam hâli eksik: fotoğrafları tekrar yükleme
+      try { await sendReport(r, part, { photos: photos && !!r.completed && !upgrade }); n++; } catch { /* sonra tekrar denenir */ }
     }
   } finally { flushing = false; }
   return n;
@@ -157,4 +162,27 @@ export async function pullParts() {
     if (!local || (p.updatedAt || '') > (local.updatedAt || '')) { await db.put('parts', p); n++; }
   }
   return n;
+}
+
+// Raporun tam hâli (fotoğraf verisi yok): diğer telefonlarda açılabilsin
+function fullOf(r, part) {
+  const { sync, cursor, ...rest } = r;
+  return { ...rest, partSnap: { partNo: part.partNo || r.partNo, name: part.name || r.partNo, customer: part.customer || '', revision: part.revision || '', points: part.points || [] } };
+}
+const OLD_CODE = 'Google tarafındaki kod eski: Apps Script\'te Code.gs\'yi güncelleyip yeni sürüm dağıtın.';
+// Herkesin raporları (özet). Son başarılı liste çevrimdışı için saklanır.
+export async function listReports(opts = {}) {
+  const key = 'cloud-reports:' + JSON.stringify(opts);
+  try {
+    const j = await post({ action: 'reports', ...opts });
+    localStorage.setItem(key, JSON.stringify(j.reports)); return { list: j.reports };
+  } catch (e) {
+    const old = /Bilinmeyen işlem/.test(e.message);
+    let cached = null; try { cached = JSON.parse(localStorage.getItem(key)); } catch { /* yok */ }
+    return { list: cached || [], error: old ? OLD_CODE : e.message, stale: !!cached };
+  }
+}
+export async function getCloudReport(id) {
+  try { return (await post({ action: 'reportGet', id })).report; }
+  catch (e) { throw new Error(/Bilinmeyen işlem/.test(e.message) ? OLD_CODE : e.message); }
 }

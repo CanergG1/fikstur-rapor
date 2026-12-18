@@ -73,7 +73,7 @@ function doGet(e) {
   return handle_(() => {
     const p = e.parameter || {};
     if (p.action === 'parts') { user_(p.token); return { ok: true, parts: listParts_() }; }
-    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 3, auth: true };
+    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 4, auth: true };
   });
 }
 function doPost(e) {
@@ -84,6 +84,8 @@ function doPost(e) {
     if (d.action === 'logout') { PropertiesService.getScriptProperties().deleteProperty('S_' + d.token); return { ok: true }; }
     if (d.action === 'me') return { ok: true, user: me };
     if (d.action === 'users') { admin_(me); return { ok: true, users: listUsers_() }; }
+    if (d.action === 'reports') return { ok: true, reports: listReports_(d) };
+    if (d.action === 'reportGet') return getReport_(d.id);
     const lock = LockService.getScriptLock(); lock.waitLock(30000);
     try {
       if (d.action === 'userSave') { admin_(me); return saveUser_(d.user, me); }
@@ -221,7 +223,38 @@ function saveReport_(d, me) {
   const rl = rap.getLastRow();
   const at = rl > 1 ? rap.getRange(2, 1, rl - 1, 1).getValues().findIndex(x => x[0] === r.id) : -1;
   if (at >= 0) rap.getRange(at + 2, 1, 1, row.length).setValues([row]); else rap.appendRow(row);
-  return { ok: true, rows: d.rows.length, folderId: folder.getId(), folderUrl: folder.getUrl() };
+  // raporun tam hâli: diğer kullanıcılar uygulamada açabilsin
+  if (d.full) {
+    const it = folder.getFilesByName('rapor.json'), body = JSON.stringify(d.full);
+    if (it.hasNext()) it.next().setContent(body); else folder.createFile('rapor.json', body, 'application/json');
+  }
+  return { ok: true, rows: d.rows.length, folderId: folder.getId(), folderUrl: folder.getUrl(), full: !!d.full };
+}
+
+// Herkesin raporları (özet). d.partNo: yalnız o parça · d.date: yalnız o gün · d.limit
+function listReports_(d) {
+  const rap = sheet_('Raporlar', H_RAP), n = rap.getLastRow();
+  if (n < 2) return [];
+  const tz = Session.getScriptTimeZone(), day = v => v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : String(v || '');
+  const iso = v => v instanceof Date ? v.toISOString() : String(v || '');
+  let out = rap.getRange(2, 1, n - 1, H_RAP.length).getValues().filter(x => x[0]).map(x => ({
+    id: String(x[0]), date: day(x[1]), shift: String(x[2]), operator: String(x[3]), fixtureNo: String(x[4]),
+    partNo: String(x[5]), partName: String(x[6]), isEmri: String(x[7]), measured: +x[10] || 0, ok: +x[11] || 0,
+    sartli: +x[12] || 0, nok: +x[13] || 0, decision: String(x[14]), at: iso(x[19]), sender: String(x[20]) }));
+  if (d.partNo) out = out.filter(r => r.partNo === String(d.partNo));
+  if (d.date) out = out.filter(r => r.date === String(d.date));
+  out.sort((a, b) => (b.date + b.at).localeCompare(a.date + a.at));
+  return out.slice(0, Math.min(+d.limit || 200, 1000));
+}
+function getReport_(id) {
+  const rap = sheet_('Raporlar', H_RAP), n = rap.getLastRow();
+  const rows = n > 1 ? rap.getRange(2, 1, n - 1, H_RAP.length).getValues() : [];
+  const row = rows.find(x => String(x[0]) === String(id));
+  if (!row) throw new Error('Rapor bulunamadı');
+  const m = String(row[18] || '').match(/folders\/([-\w]+)/);
+  let report = null;
+  if (m) { const it = DriveApp.getFolderById(m[1]).getFilesByName('rapor.json'); if (it.hasNext()) report = JSON.parse(it.next().getBlob().getDataAsString()); }
+  return { ok: true, report };
 }
 
 function savePhoto_(d) {
