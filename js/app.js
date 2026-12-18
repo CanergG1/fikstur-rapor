@@ -115,7 +115,7 @@ function shell({ title, sub = '', back = '#/', tabs = '', body }) {
 function tabbar(r, active) {
   const t = [['kayit', 'Kart'], ['olcum', 'Ölçüm'], ['tablo', 'Tablo'], ['bitir', 'Bitir']];
   return `<nav class="tabbar">${t.map(([k, l], i) =>
-    `<a href="#/${k}/${r.id}" class="${k === active ? 'on' : ''}"><span>${i + 1}</span>${l}</a>`).join('')}</nav>`;
+    `<a href="#/${k}/${encodeURIComponent(r.id)}" class="${k === active ? 'on' : ''}"><span>${i + 1}</span>${l}</a>`).join('')}</nav>`;
 }
 function camChips(r, part, cur) {
   return `<div class="cams">${r.samples.map((x, i) => {
@@ -137,7 +137,7 @@ async function home() {
   const open = reports.find(r => !r.completed && parts[r.partNo]);
   const hero = open ? (() => {
     const p = parts[open.partNo], c = reportCounts(open, p);
-    return `<a class="hero" href="#/olcum/${open.id}">
+    return `<a class="hero" href="#/olcum/${encodeURIComponent(open.id)}">
       <small>Devam eden rapor</small><b>${esc(p.name)}</b>
       <span class="muted">${esc(open.date)}${open.card.isEmriNo ? ' · İE ' + esc(open.card.isEmriNo) : ''}</span>
       ${progress(c)}<span class="go">Ölçüme devam →</span></a>`;
@@ -160,7 +160,7 @@ async function home() {
     <h2 class="sec">Bu telefondaki raporlar</h2>
     <div class="list">${reports.map(r => {
       const p = parts[r.partNo]; const c = p ? reportCounts(r, p) : null;
-      return `<div class="ritemw"><a class="ritem" href="#/${r.completed ? 'bitir' : 'kayit'}/${r.id}">
+      return `<div class="ritemw"><a class="ritem" href="#/${r.completed ? 'bitir' : 'kayit'}/${encodeURIComponent(r.id)}">
         <div><b>${esc(r.date)} · ${esc(p?.name ?? r.partNo)}</b>
           <small class="muted">${r.card.isEmriNo ? 'İE ' + esc(r.card.isEmriNo) + ' · ' : ''}${c ? `${c.filled}/${c.total} ölçüm` : 'parça yok'}</small></div>
         <div class="chips">${c ? chip(RESULT[c.worst === 'ok' && c.partial ? 'partial' : c.worst] || RESULT.empty) : ''}${SYNC[r.sync.state] ? chip(SYNC[r.sync.state]) : ''}</div></a>
@@ -175,7 +175,7 @@ async function home() {
   q.oninput = filter; filter();
   fillReports(app.querySelector('#today'), { date: today() }, reports.filter(r => r.date === today()));
   app.querySelectorAll('[data-new]').forEach(b => b.onclick = async () => {
-    const r = newReport(parts[b.dataset.new]); await save(r); nav(`#/kayit/${r.id}`);
+    const r = newReport(parts[b.dataset.new]); await save(r); nav(`#/kayit/${encodeURIComponent(r.id)}`);
   });
   app.querySelectorAll('[data-rdel]').forEach(b => b.onclick = async () => {
     const r = reports.find(x => x.id === b.dataset.rdel), p = parts[r.partNo];
@@ -216,7 +216,7 @@ async function record(r, part) {
   app.querySelectorAll('[data-c]').forEach(i => i.onchange = () => { r.card[i.dataset.c] = i.value; save(r); });
   app.querySelectorAll('[data-k]').forEach(i => i.onchange = () => { sample[i.dataset.k] = i.value; save(r); });
   app.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => { r.cursor = { s: +b.dataset.cam, p: 0 }; save(r, false).then(() => record(r, part)); });
-  app.querySelector('#go').onclick = () => nav(`#/olcum/${r.id}`);
+  app.querySelector('#go').onclick = () => nav(`#/olcum/${encodeURIComponent(r.id)}`);
   app.querySelectorAll('[data-doc]').forEach(inp => inp.onchange = async () => {
     const k = inp.dataset.doc;
     toast('Fotoğraflar ekleniyor…');
@@ -281,7 +281,7 @@ async function measure(r, part) {
   const step = async d => {
     let np = p + d, ns = s;
     if (np >= part.points.length) {
-      if (s === r.samples.length - 1) { await commit(); toast('Tüm noktalar tamam', 'ok'); return nav(`#/bitir/${r.id}`); }
+      if (s === r.samples.length - 1) { await commit(); toast('Tüm noktalar tamam', 'ok'); return nav(`#/bitir/${encodeURIComponent(r.id)}`); }
       np = 0; ns = s + 1; toast(`Cam ${ns + 1}'e geçildi`);
     }
     if (np < 0) { if (s === 0) return; np = part.points.length - 1; ns = s - 1; }
@@ -334,7 +334,7 @@ function table(r, part) {
       <p class="legend">${chip(['ok', 'Kabul'])} ${chip(['sartli', 'Şartlı kabul'])} ${chip(['nok', 'Red'])}</p>` });
   app.querySelectorAll('td[data-s]').forEach(td => td.onclick = () => {
     r.cursor = { s: +td.dataset.s, p: part.points.findIndex(x => x.id === +td.dataset.p) };
-    save(r, false).then(() => nav(`#/olcum/${r.id}`));
+    save(r, false).then(() => nav(`#/olcum/${encodeURIComponent(r.id)}`));
   });
 }
 
@@ -372,12 +372,12 @@ function finish(r, part) {
         <label class="check"><input type="checkbox" id="ph" ${prefs.get().noPhotos ? '' : 'checked'}> Fotoğrafları da gönder</label>`
       : '<p class="muted">Bulut bağlı değil. <a href="#/ayarlar">Ayarlar</a>\'dan Apps Script bağlantısını girin; rapor yine de PDF olarak alınabilir.</p>'}
       <button class="primary block big" id="send">${on ? (ss === 'sent' ? 'Tekrar gönder' : 'Raporu tamamla ve gönder') : 'Raporu tamamla'}</button>
-      <a class="ghost block" href="#/pdf/${r.id}">PDF / Yazdır</a>
+      <a class="ghost block" href="#/pdf/${encodeURIComponent(r.id)}">PDF / Yazdır</a>
       <span id="msg" class="muted"></span></section>
     <button class="link danger" id="del">Raporu sil</button>` });
   app.querySelectorAll('[data-jump]').forEach(a => a.onclick = e => {
     e.preventDefault(); const [i, id] = a.dataset.jump.split(':').map(Number);
-    r.cursor = { s: i, p: part.points.findIndex(x => x.id === id) }; save(r, false).then(() => nav(`#/olcum/${r.id}`));
+    r.cursor = { s: i, p: part.points.findIndex(x => x.id === id) }; save(r, false).then(() => nav(`#/olcum/${encodeURIComponent(r.id)}`));
   });
   app.querySelectorAll('[data-dec]').forEach(b => b.onclick = async () => { r.decision = b.dataset.dec; await save(r); finish(r, part); });
   app.querySelector('#note').onchange = e => { r.note = e.target.value; save(r); };
@@ -417,7 +417,7 @@ async function output(r, part, { back, readonly } = {}) {
   }
   const ap = k => `${esc(r.approvals[k].name)}<br><small>${r.approvals[k].at ? new Date(r.approvals[k].at).toLocaleString('tr-TR') : ''}</small>`;
   const m = (a, b, c, d) => `<tr><th>${a}</th><td>${esc(b)}</td><th>${c}</th><td>${esc(d)}</td></tr>`;
-  shell({ title: readonly ? 'Rapor (salt okunur)' : 'PDF önizleme', sub: esc(part.name) + (readonly && r.createdBy ? ' · ' + esc(r.operator) : ''), back: back || `#/bitir/${r.id}`, body: `
+  shell({ title: readonly ? 'Rapor (salt okunur)' : 'PDF önizleme', sub: esc(part.name) + (readonly && r.createdBy ? ' · ' + esc(r.operator) : ''), back: back || `#/bitir/${encodeURIComponent(r.id)}`, body: `
     <div class="no-print pdfbar"><button class="primary" onclick="print()">PDF olarak kaydet / Yazdır</button>
       <small class="muted">iPhone: Yazdır → önizlemeyi iki parmakla büyüt → Paylaş → Dosyalar'a kaydet.</small></div>
     <article class="sheet">
@@ -456,7 +456,7 @@ async function fillReports(box, opts, local) {
     const dec = r.decision || (mine ? (r.completed ? '' : 'Devam ediyor') : '');
     const cnt = mine ? (() => { const p = parts[r.partNo]; if (!p) return ''; const c = reportCounts(r, p); return `${c.filled}/${c.total} ölçüm`; })()
       : `${r.measured} cam · ${r.ok} K / ${r.sartli} Ş / ${r.nok} R`;
-    const href = mine ? `#/${r.completed ? 'bitir' : 'kayit'}/${r.id}` : `#/bulut/${encodeURIComponent(r.id)}`;
+    const href = mine ? `#/${r.completed ? 'bitir' : 'kayit'}/${encodeURIComponent(r.id)}` : `#/bulut/${encodeURIComponent(r.id)}`;
     const name = parts[r.partNo]?.name || r.partName || r.partNo;
     return `<a class="ritem" href="${href}"><div><b>${esc(fmtDate(r.date))} · ${esc(opts.partNo ? (r.operator || '') : name)}</b>
       <small class="muted">${opts.partNo ? '' : esc(r.operator || '') + ' · '}${r.shift ? 'Vardiya ' + esc(r.shift) + ' · ' : ''}${esc(cnt)}${mine ? ' · bu telefonda' : ''}</small></div>
@@ -485,7 +485,7 @@ async function partPage(partNo) {
         <a class="ghost" href="editor.html#${encodeURIComponent(p.partNo)}">Noktalar / çizim</a></div></section>
     <h2 class="sec">Son raporlar</h2><div class="list" id="prep"></div>` });
   app.querySelector('#pdraw').append(renderDrawing(p, {}));
-  app.querySelector('#pnew').onclick = async () => { const r = newReport(p); await save(r); nav(`#/kayit/${r.id}`); };
+  app.querySelector('#pnew').onclick = async () => { const r = newReport(p); await save(r); nav(`#/kayit/${encodeURIComponent(r.id)}`); };
   fillReports(app.querySelector('#prep'), { partNo }, local);
 }
 
@@ -638,9 +638,12 @@ async function usersView() {
 
 // ---------- yönlendirme ----------
 async function route() {
-  const [, view, id] = location.hash.split('/');
+  // #/görünüm/kimlik — kimlik kodlanmış gelir (iPhone boşluk/Türkçe harfi kodlar), "/" da içerebilir
+  const m = location.hash.match(/^#\/([^/]*)(?:\/(.*))?$/) || [];
+  const view = m[1] || '';
+  let id = m[2] || ''; try { id = decodeURIComponent(id); } catch { /* olduğu gibi */ }
   if (view === 'baglan' && id) { // #/baglan/<encodeURIComponent(exec adresi)> → tek dokunuşla bağlan
-    try { sync.setUrl(decodeURIComponent(id)); } catch (e) { toast(e.message, 'nok'); }
+    try { sync.setUrl(id); } catch (e) { toast(e.message, 'nok'); }
     history.replaceState(null, '', '#/');
     try { const j = await sync.ping(); toast('Bağlandı: ' + j.name, 'ok'); } catch (e) { toast(e.message, 'nok'); }
     if (!sync.getAuth()) return loginView();
@@ -651,14 +654,14 @@ async function route() {
   if (view === 'kullanicilar') return usersView();
   if (view === 'basla' && id) { // editörden "Ölçüme başla": bu parça için yeni rapor
     parts = await loadParts();
-    const p = parts[decodeURIComponent(id)];
+    const p = parts[id];
     if (!p) return home();
-    const r = newReport(p); await save(r); history.replaceState(null, '', `#/kayit/${r.id}`); return route();
+    const r = newReport(p); await save(r); history.replaceState(null, '', `#/kayit/${encodeURIComponent(r.id)}`); return route();
   }
-  if (view === 'parca' && id) return partPage(decodeURIComponent(id));
+  if (view === 'parca' && id) return partPage(id);
   if (view === 'bulut' && id) {
-    const own = await db.get('reports', decodeURIComponent(id));
-    if (!own) return cloudReport(decodeURIComponent(id));
+    const own = await db.get('reports', id);
+    if (!own) return cloudReport(id);
   }
   if (!view || !id) return home();
   const r = await db.get('reports', id);

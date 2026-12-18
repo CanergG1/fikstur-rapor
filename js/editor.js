@@ -37,7 +37,7 @@ async function importBundle(b) {
   if (b.report) {
     const r = { ...b.report, id: `${p.partNo}-${Date.now().toString(36)}`, createdAt: new Date().toISOString() };
     await db.put('reports', r);
-    location.replace(`index.html#/kayit/${r.id}`); return true;
+    location.replace(`index.html#/kayit/${encodeURIComponent(r.id)}`); return true;
   }
   location.hash = encodeURIComponent(p.partNo); return true;
 }
