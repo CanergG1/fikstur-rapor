@@ -20,6 +20,17 @@ const unapprove = () => { part.approvedBy = ''; part.approvedAt = ''; };
 
 // Paket: { part, report? } ya da sadece part. Bağlantıyla gelirse #ice-aktar=<deflate-raw + base64url>
 async function importBundle(b) {
+  if (Array.isArray(b.parts)) { // toplu paket: var olan parçalara dokunma
+    let n = 0; const skip = [];
+    for (const p of b.parts) {
+      if (!p.partNo || !p.points) continue;
+      if (parts[p.partNo]) { skip.push(p.partNo); continue; }
+      part = p; await persist(); n++;
+    }
+    part = null;
+    alert(`${n} parça eklendi.` + (skip.length ? `\nZaten var olduğu için dokunulmadı: ${skip.join(', ')}` : ''));
+    history.replaceState(null, '', location.pathname); list(); return true;
+  }
   const p = b.part || b;
   if (!p.partNo || !p.points) throw new Error('Geçersiz paket');
   part = p; await persist('İçe aktarıldı');

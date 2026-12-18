@@ -215,9 +215,18 @@ export function openTracer(el, { part, onDone, onCancel }) {
   const q = () => st.canvas.width / st.canvas.clientWidth; // ekran pikseli başına resim pikseli
   const look = (e, raw, mark) => loupe.show(e, { src: st.canvas, cx: raw[0], cy: raw[1], q: q(), mark,
     marks: st.poly.map((p, i) => ({ x: p[0], y: p[1], label: i + 1 })) });
+  // Yeni nokta normalde sona eklenir. Yalnızca var olan uzun bir kenarın tam üstüne
+  // (iki ucundan da uzak) dokunulursa araya eklenir. Son noktaya bağlı kenarlar ve
+  // kapanış kenarı hariç: köşe radüsüne sık nokta koyarken sıra karışmasın.
   function addPoint(p) {
-    let bi = -1, bd = 10 * q(); // kenarın üstüne dokunulduysa araya ekle
-    if (st.poly.length > 2) st.poly.forEach((a, i) => { const d = segDist(p, a, st.poly[(i + 1) % st.poly.length]); if (d < bd) { bd = d; bi = i; } });
+    const n = st.poly.length, Q = q();
+    let bi = -1, bd = 8 * Q;
+    for (let i = 0; i < n - 2; i++) {
+      const a = st.poly[i], b = st.poly[i + 1];
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 60 * Q) continue;
+      if (Math.hypot(p[0] - a[0], p[1] - a[1]) < 24 * Q || Math.hypot(p[0] - b[0], p[1] - b[1]) < 24 * Q) continue;
+      const d = segDist(p, a, b); if (d < bd) { bd = d; bi = i; }
+    }
     if (bi >= 0) st.poly.splice(bi + 1, 0, p); else st.poly.push(p);
   }
 
