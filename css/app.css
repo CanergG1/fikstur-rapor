@@ -298,3 +298,34 @@ a.btn.block { justify-content: center; text-decoration: none; }
 label .row { display: flex; gap: 6px; align-items: stretch; }
 label .row input { flex: 1; }
 details.card summary { font-weight: 600; cursor: pointer; }
+
+/* PDF önizleme: telefona sığsın, A4 yatayda tek sayfa */
+.sheet { overflow: hidden; margin-bottom: calc(110px + env(safe-area-inset-bottom)); }
+.phead { display: block; }
+.phead h1 { margin-bottom: 2px; }
+.phead > div { margin-bottom: 6px; font-size: 13px; }
+table.meta { width: 100%; table-layout: fixed; }
+table.meta th, table.meta td { border: 1px solid #999; padding: 3px 5px; font-size: 11px; text-align: left; overflow-wrap: anywhere; }
+table.meta th { background: #f3f5f8; font-weight: 600; width: 22%; }
+.pbody > * { min-width: 0; }
+.pdw svg.drawing { width: 100%; height: auto; display: block; }
+.ptbl { overflow-x: auto; }
+.sheet table.grid { table-layout: fixed; width: 100%; font-size: 10px; }
+.sheet table.grid th, .sheet table.grid td { padding: 3px 1px; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet table.grid .st { width: 26px; }
+.sheet table.grid .lbl { width: 22%; min-width: 0; text-align: left; padding-left: 3px; }
+.sheet table.grid tr.sub th { font-size: 8px; white-space: normal; overflow-wrap: anywhere; line-height: 1.1; }
+.sheet table.grid tfoot td { font-weight: 800; }
+.legend { font-size: 10px; margin: 4px 0 8px; }
+.ritemw { display: flex; align-items: center; gap: 6px; }
+.ritemw .ritem { flex: 1; min-width: 0; }
+@media print {
+  .sheet { margin: 0; overflow: visible; border-radius: 0; }
+  .pbody { grid-template-columns: 40% 60%; gap: 6mm; }
+  .pdw svg.drawing { max-height: 115mm; }
+  .sheet table.grid th, .sheet table.grid td { font-size: 9px; padding: 2px 1px; }
+  table.sign th, table.sign td { height: 34px; padding: 4px; font-size: 10px; }
+  .pphotos { break-before: page; page-break-before: always; }
+  .pphotos:empty { display: none; }
+  .sheet > header, .pbody, table.sign { break-inside: avoid; }
+}

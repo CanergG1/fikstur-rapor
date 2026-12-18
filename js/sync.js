@@ -88,13 +88,14 @@ export function buildRows(r, part) {
 const blobToDataUrl = b => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
 
 export async function sendReport(r, part, { photos = true, onProgress = () => {} } = {}) {
-  r.sync = { ...(r.sync || {}), state: 'sending' };
+  r.sync = { ...(r.sync || {}), state: 'sending', at: new Date().toISOString() };
   try {
     onProgress('Ölçümler gönderiliyor…');
     const c = reportCounts(r, part);
     const j = await post({ action: 'report', rows: buildRows(r, part), report: {
       id: r.id, date: r.date, shift: r.shift, operator: r.operator, fixtureNo: r.fixtureNo,
-      partNo: part.partNo, partName: part.name, card: r.card, decision: r.decision, note: r.note,
+      partNo: part.partNo || r.partNo, partName: part.name || r.partNo, card: r.card,
+      decision: r.decision || (r.completed ? '' : 'Devam ediyor'), note: r.note,
       approvals: r.approvals, counts: { measured: c.measured, ok: c.ok, sartli: c.sartli, nok: c.nok } } });
     if (photos) {
       const list = [];
@@ -113,20 +114,34 @@ export async function sendReport(r, part, { photos = true, onProgress = () => {}
     r.sync = { state: 'error', msg: e.message, at: new Date().toISOString() };
     throw e;
   } finally {
-    await db.put('reports', r);
+    // Gönderim sürerken rapor değiştiyse yeni hâli ezme; yalnızca gönderim durumunu yaz
+    const cur = await db.get('reports', r.id);
+    if (cur) {
+      if (r.sync.state === 'sent' && (cur.updatedAt || '') !== (r.updatedAt || '')) r.sync = { ...r.sync, state: 'changed' };
+      cur.sync = r.sync; await db.put('reports', cur);
+    }
   }
   return r.sync;
 }
 
-// Tamamlanmış ama gönderilmemiş/değişmiş raporları sessizce gönder
-export async function flush(parts) {
-  if (!getUrl() || !navigator.onLine) return 0;
-  let n = 0;
-  for (const r of await db.all('reports')) {
-    if (!r.completed || !['queued', 'error', 'changed'].includes(r.sync?.state)) continue;
-    const part = parts[r.partNo]; if (!part) continue;
-    try { await sendReport(r, part); n++; } catch { /* sonra tekrar denenir */ }
-  }
+// Gönderilmemiş/değişmiş tüm raporları (taslaklar dahil) sessizce gönder.
+// Taslaklar fotoğrafsız gider; fotoğraflar rapor tamamlanınca gönderilir.
+let flushing = false;
+export const needsSync = r => {
+  const st = r.sync?.state || 'none';
+  if (st === 'sending') return Date.now() - Date.parse(r.sync.at || 0) > 120000; // yarıda kalmış gönderim
+  return st !== 'sent';
+};
+export async function flush(parts, { photos = true } = {}) {
+  if (!getUrl() || !getAuth() || !navigator.onLine || flushing) return 0;
+  flushing = true; let n = 0;
+  try {
+    for (const r of await db.all('reports')) {
+      if (!needsSync(r)) continue;
+      const part = parts[r.partNo] || r.partSnap || { partNo: r.partNo, name: r.partNo, points: [] };
+      try { await sendReport(r, part, { photos: photos && !!r.completed }); n++; } catch { /* sonra tekrar denenir */ }
+    }
+  } finally { flushing = false; }
   return n;
 }
 

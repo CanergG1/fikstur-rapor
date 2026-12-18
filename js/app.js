@@ -37,6 +37,16 @@ function toast(msg, kind = '') {
 }
 
 // ---------- rapor modeli ----------
+// Her değişiklikten birkaç saniye sonra raporlar arka planda Sheets'e gider (taslaklar dahil)
+let syncTimer = 0;
+function autoSync(delay = 6000) {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => sync.flush(parts, { photos: !prefs.get().noPhotos }), delay);
+}
+async function deleteReport(r) {
+  for (const s of r.samples) for (const id of [...(s.photoIds || []), ...Object.values(s.docs || {}).flat()]) await db.del('photos', id);
+  await db.del('reports', r.id);
+}
 function newReport(part) {
   const p = prefs.get();
   return {
@@ -45,6 +55,7 @@ function newReport(part) {
     samples: Array.from({ length: part.sampleCount }, () => ({ serial: '', refakatNo: '', uretimTarihi: '', values: {}, photoIds: [], docs: {} })),
     approvals: { uretim: { name: '', at: '' }, kalite: { name: '', at: '' } },
     card: { ...emptyCard(), ...(part.cardDefaults || {}) },
+    partSnap: { partNo: part.partNo, name: part.name, points: part.points }, // parça cihazdan silinse de Sheets'e gidebilsin
     decision: '', note: '', cursor: { s: 0, p: 0 }, createdAt: new Date().toISOString(), sync: { state: 'none' },
   };
 }
@@ -60,6 +71,7 @@ async function save(r, dirty = true) {
     if (r.sync?.state === 'sent') r.sync = { ...r.sync, state: 'changed' };
   }
   await db.put('reports', r);
+  if (dirty) autoSync();
 }
 async function downscale(file, max = 1600) {
   const bmp = await createImageBitmap(file);
@@ -120,7 +132,7 @@ function progress(c) {
 async function home() {
   const reports = (await db.all('reports')).map(migrate)
     .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
-  const pending = reports.filter(r => r.completed && ['queued', 'error', 'changed'].includes(r.sync.state));
+  const pending = reports.filter(sync.needsSync);
   const open = reports.find(r => !r.completed && parts[r.partNo]);
   const hero = open ? (() => {
     const p = parts[open.partNo], c = reportCounts(open, p);
@@ -144,16 +156,22 @@ async function home() {
     <h2 class="sec">Raporlar</h2>
     <div class="list">${reports.map(r => {
       const p = parts[r.partNo]; const c = p ? reportCounts(r, p) : null;
-      return `<a class="ritem" href="#/${r.completed ? 'bitir' : 'kayit'}/${r.id}">
+      return `<div class="ritemw"><a class="ritem" href="#/${r.completed ? 'bitir' : 'kayit'}/${r.id}">
         <div><b>${esc(r.date)} · ${esc(p?.name ?? r.partNo)}</b>
           <small class="muted">${r.card.isEmriNo ? 'İE ' + esc(r.card.isEmriNo) + ' · ' : ''}${c ? `${c.filled}/${c.total} ölçüm` : 'parça yok'}</small></div>
-        <div class="chips">${c ? chip(RESULT[c.worst === 'ok' && c.partial ? 'partial' : c.worst] || RESULT.empty) : ''}${SYNC[r.sync.state] ? chip(SYNC[r.sync.state]) : ''}</div></a>`;
+        <div class="chips">${c ? chip(RESULT[c.worst === 'ok' && c.partial ? 'partial' : c.worst] || RESULT.empty) : ''}${SYNC[r.sync.state] ? chip(SYNC[r.sync.state]) : ''}</div></a>
+        <button class="del" data-rdel="${esc(r.id)}" aria-label="Raporu sil">−</button></div>`;
     }).join('') || '<p class="empty">Henüz rapor yok.</p>'}</div>` });
   app.querySelectorAll('[data-new]').forEach(b => b.onclick = async () => {
     const r = newReport(parts[b.dataset.new]); await save(r); nav(`#/kayit/${r.id}`);
   });
+  app.querySelectorAll('[data-rdel]').forEach(b => b.onclick = async () => {
+    const r = reports.find(x => x.id === b.dataset.rdel), p = parts[r.partNo];
+    if (!confirm(`${r.date} · ${p?.name ?? r.partNo} raporu bu telefondan silinsin mi?\n\nFotoğrafları da silinir. Google Sheets'e gönderilmiş kayıt orada kalır.`)) return;
+    await deleteReport(r); toast('Rapor silindi', 'ok'); home();
+  });
   const f = app.querySelector('#flush');
-  if (f) f.onclick = async () => { f.disabled = true; f.textContent = 'Gönderiliyor…'; const n = await sync.flush(parts); toast(`${n} rapor gönderildi`, n ? 'ok' : 'nok'); home(); };
+  if (f) f.onclick = async () => { f.disabled = true; f.textContent = 'Gönderiliyor…'; const n = await sync.flush(parts, { photos: !prefs.get().noPhotos }); toast(`${n} rapor gönderildi`, n ? 'ok' : 'nok'); home(); };
 }
 
 // ---------- 1. Kart ----------
@@ -286,14 +304,17 @@ async function measure(r, part) {
 
 // ---------- 3. Tablo ----------
 function tableHTML(r, part) {
-  return `<table class="grid">
-    <thead><tr><th class="st">No</th><th class="lbl">Nokta</th>${r.samples.map((_, i) => `<th>${i + 1}</th>`).join('')}</tr>
-      <tr class="sub"><th class="st"></th><th class="lbl">Cam ID</th>${r.samples.map(s => `<th>${esc(s.serial)}</th>`).join('')}</tr></thead>
-    <tbody>${part.points.map(pt => `<tr><td class="st">${pt.id}</td><td class="lbl">${esc(pt.label)}</td>
+  // nokta adları artık "Nokta n": ayrı sütun gereksizse gösterme
+  const named = part.points.some(pt => pt.label && !/^Nokta \d+$/.test(pt.label));
+  const L = x => (named ? x : '');
+  return `<table class="grid ${named ? '' : 'nolbl'}">
+    <thead><tr><th class="st">No</th>${L('<th class="lbl">Nokta</th>')}${r.samples.map((_, i) => `<th>${i + 1}</th>`).join('')}</tr>
+      <tr class="sub"><th class="st">ID</th>${L('<th class="lbl">Cam ID</th>')}${r.samples.map(s => `<th>${esc(s.serial)}</th>`).join('')}</tr></thead>
+    <tbody>${part.points.map(pt => `<tr><td class="st">${pt.id}</td>${L(`<td class="lbl">${esc(pt.label)}</td>`)}
       ${r.samples.map((s, i) => { const v = s.values[pt.id];
         return `<td class="${statusOf(v, pt)}" data-s="${i}" data-p="${pt.id}">${num(v)}</td>`; }).join('')}</tr>`).join('')}
-    </tbody><tfoot><tr><td class="st"></td><td class="lbl">Sonuç</td>${r.samples.map(s => {
-      const st = sampleStatus(s, part); return `<td class="${st}">${{ ok: 'KABUL', sartli: 'ŞARTLI', nok: 'RED' }[st] || ''}</td>`; }).join('')}</tr></tfoot></table>`;
+    </tbody><tfoot><tr><td class="st">Sn</td>${L('<td class="lbl">Sonuç</td>')}${r.samples.map(s => {
+      const st = sampleStatus(s, part); return `<td class="${st}">${{ ok: 'K', sartli: 'Ş', nok: 'R' }[st] || ''}</td>`; }).join('')}</tr></tfoot></table>`;
 }
 function table(r, part) {
   shell({ title: part.name, sub: 'Tüm ölçümler · hücreye dokun → düzenle', tabs: tabbar(r, 'tablo'),
@@ -370,9 +391,8 @@ function finish(r, part) {
     finish(r, part);
   };
   app.querySelector('#del').onclick = async () => {
-    if (!confirm('Rapor ve fotoğrafları silinsin mi?')) return;
-    for (const s of r.samples) for (const id of [...s.photoIds, ...Object.values(s.docs).flat()]) await db.del('photos', id);
-    await db.del('reports', r.id); nav('#/');
+    if (!confirm('Rapor ve fotoğrafları bu telefondan silinsin mi? Google Sheets\'e gönderilmiş kayıt orada kalır.')) return;
+    await deleteReport(r); nav('#/');
   };
 }
 
@@ -384,7 +404,7 @@ async function output(r, part) {
     allStatuses[pt.id] = st.includes('nok') ? 'nok' : st.includes('sartli') ? 'sartli' : st.includes('ok') ? 'ok' : 'empty';
   }
   const ap = k => `${esc(r.approvals[k].name)}<br><small>${r.approvals[k].at ? new Date(r.approvals[k].at).toLocaleString('tr-TR') : ''}</small>`;
-  const m = (a, b, c, d) => `<tr><td>${a}</td><td>${esc(b)}</td><td>${c}</td><td>${esc(d)}</td></tr>`;
+  const m = (a, b, c, d) => `<tr><th>${a}</th><td>${esc(b)}</td><th>${c}</th><td>${esc(d)}</td></tr>`;
   shell({ title: 'PDF önizleme', sub: esc(part.name), back: `#/bitir/${r.id}`, body: `
     <div class="no-print pdfbar"><button class="primary" onclick="print()">PDF olarak kaydet / Yazdır</button>
       <small class="muted">iPhone: Yazdır → önizlemeyi iki parmakla büyüt → Paylaş → Dosyalar'a kaydet.</small></div>
@@ -393,14 +413,14 @@ async function output(r, part) {
         <table class="meta">${m('Parça No', part.partNo, 'Tarih', r.date)}${m('Fikstür', r.fixtureNo, 'Vardiya', r.shift)}
           ${m('Operatör', r.operator, 'Karar', r.decision)}${m('İş emri', r.card.isEmriNo, 'KD', r.card.kdNo)}
           ${m('Mamul kodu', r.card.mamulKodu, 'Teknik resim', r.card.teknikResim)}${m('Kalınlık', r.card.kalinlik, 'En x Boy', r.card.enBoy)}</table></header>
-      <div class="pbody"><div id="pdw"></div>${tableHTML(r, part)}</div>
+      <div class="pbody"><div id="pdw" class="pdw"></div><div class="ptbl">${tableHTML(r, part)}</div></div>
       <p class="legend">■ <span class="okt">Kabul</span> ■ <span class="sartlit">Şartlı kabul</span> ■ <span class="nokt">Red</span>
-        · Kabul / şartlı sınırları her noktanın tanımındadır.</p>
+        · Sonuç satırı: K kabul, Ş şartlı, R red · Kabul / şartlı sınırları her noktanın tanımındadır.</p>
       <table class="sign"><tr><th>Üretim Onay</th><th>Kalite Onay</th><th>Not</th></tr>
         <tr><td>${ap('uretim')}</td><td>${ap('kalite')}</td><td>${esc(r.note)}</td></tr></table>
       ${part.specs ? `<p class="pfoot">Çizim toleransları: ${part.specs.map(([a, b]) => `${esc(a)} ${esc(b)}`).join(' · ')}</p>` : ''}
-      <div class="pphotos" id="pph"></div>
       <footer class="pfoot">Rapor: ${esc(r.id)} · Nokta seti rev. ${esc(part.revision || '-')}</footer>
+      <div class="pphotos" id="pph"></div>
     </article>` });
   app.querySelector('#pdw').append(renderDrawing(part, { statuses: allStatuses }));
   const pph = app.querySelector('#pph');
@@ -585,8 +605,8 @@ route();
 async function background() {
   if (!sync.getUrl() || !sync.getAuth() || !navigator.onLine) return;
   try { if (await sync.pullParts()) { parts = await loadParts(); if (!location.hash || location.hash === '#/') home(); } } catch { /* sessiz */ }
-  const n = await sync.flush(parts);
-  if (n) toast(`${n} bekleyen rapor gönderildi`, 'ok');
+  const n = await sync.flush(parts, { photos: !prefs.get().noPhotos });
+  if (n) { toast(`${n} rapor buluta gönderildi`, 'ok'); if (!location.hash || location.hash === '#/') home(); }
 }
 window.addEventListener('online', background);
 background();
