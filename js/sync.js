@@ -1,6 +1,6 @@
 // Google Apps Script bağlantısı (apps-script/Code.gs). Rapor → Sheets, fotoğraf → Drive, parçalar → Drive (paylaşım).
 // İstekler "simple request" (text/plain) olduğu için yanıt okunabilir: gönderim gerçekten doğrulanır.
-import { db } from './db.js';
+import { db, tomb } from './db.js';
 import { DEFAULT_URL } from './config.js';
 import { statusOf, limits, STATUS_TEXT, reportCounts } from './tol.js';
 
@@ -115,11 +115,10 @@ export async function sendReport(r, part, { photos = true, onProgress = () => {}
     throw e;
   } finally {
     // Gönderim sürerken rapor değiştiyse yeni hâli ezme; yalnızca gönderim durumunu yaz
-    const cur = await db.get('reports', r.id);
-    if (cur) {
+    await db.update('reports', r.id, cur => {
       if (r.sync.state === 'sent' && (cur.updatedAt || '') !== (r.updatedAt || '')) r.sync = { ...r.sync, state: 'changed' };
-      cur.sync = r.sync; await db.put('reports', cur);
-    }
+      cur.sync = r.sync;
+    });
   }
   return r.sync;
 }
@@ -137,7 +136,7 @@ export async function flush(parts, { photos = true } = {}) {
   flushing = true; let n = 0;
   try {
     for (const r of await db.all('reports')) {
-      if (!needsSync(r)) continue;
+      if (!needsSync(r) || tomb.has(r.id)) continue;
       const part = parts[r.partNo] || r.partSnap || { partNo: r.partNo, name: r.partNo, points: [] };
       try { await sendReport(r, part, { photos: photos && !!r.completed }); n++; } catch { /* sonra tekrar denenir */ }
     }

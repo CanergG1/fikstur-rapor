@@ -1,4 +1,4 @@
-import { db } from './db.js';
+import { db, tomb } from './db.js';
 import { loadParts, drawingSrc } from './parts.js';
 import { renderDrawing } from './drawing.js';
 import { statusOf, limits, STATUS_TEXT, sampleStatus, reportCounts } from './tol.js';
@@ -44,6 +44,7 @@ function autoSync(delay = 6000) {
   syncTimer = setTimeout(() => sync.flush(parts, { photos: !prefs.get().noPhotos }), delay);
 }
 async function deleteReport(r) {
+  tomb.add(r.id); // önce işaretle: süren gönderim ya da başka sekme geri yazamasın
   for (const s of r.samples) for (const id of [...(s.photoIds || []), ...Object.values(s.docs || {}).flat()]) await db.del('photos', id);
   await db.del('reports', r.id);
 }
