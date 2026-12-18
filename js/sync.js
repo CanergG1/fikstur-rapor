@@ -2,6 +2,7 @@
 // İstekler "simple request" (text/plain) olduğu için yanıt okunabilir: gönderim gerçekten doğrulanır.
 import { db, tomb } from './db.js';
 import { DEFAULT_URL } from './config.js';
+import { partTomb } from './parts.js';
 import { statusOf, limits, STATUS_TEXT, reportCounts } from './tol.js';
 
 const URL_KEY = 'sheets-url', AUTH_KEY = 'auth';
@@ -156,13 +157,21 @@ export async function pushPart(part) {
 // Buluttaki parçaları al; yereldekinden yeniyse üzerine yaz
 export async function pullParts() {
   const j = await get('parts');
+  const tomb = partTomb.all(), gone = j.deleted || {};
   let n = 0;
   for (const p of j.parts || []) {
+    if (tomb[p.partNo] || gone[p.partNo]) continue; // bu telefonda ya da başkasınca silindi
     const local = await db.get('parts', p.partNo);
     if (!local || (p.updatedAt || '') > (local.updatedAt || '')) { await db.put('parts', p); n++; }
   }
+  // başka telefondan silinenleri burada da kaldır (silmeden sonra burada düzenlenmediyse)
+  for (const [no, at] of Object.entries(gone)) {
+    const local = await db.get('parts', no);
+    if (local && (local.updatedAt || '') < at) { await db.del('parts', no); n++; }
+  }
   return n;
 }
+export const deletePartCloud = partNo => post({ action: 'partDelete', partNo });
 
 // Raporun tam hâli (fotoğraf verisi yok): diğer telefonlarda açılabilsin
 function fullOf(r, part) {

@@ -72,8 +72,8 @@ function showFolder() {
 function doGet(e) {
   return handle_(() => {
     const p = e.parameter || {};
-    if (p.action === 'parts') { user_(p.token); return { ok: true, parts: listParts_() }; }
-    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 4, auth: true };
+    if (p.action === 'parts') { user_(p.token); return { ok: true, parts: listParts_(), deleted: deletedParts_() }; }
+    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 5, auth: true };
   });
 }
 function doPost(e) {
@@ -92,6 +92,7 @@ function doPost(e) {
       if (d.action === 'report') return saveReport_(d, me);
       if (d.action === 'photo') return savePhoto_(d);
       if (d.action === 'part') return savePart_(d.part);
+      if (d.action === 'partDelete') { admin_(me); return deletePart_(d.partNo); }
       throw new Error('Bilinmeyen işlem: ' + d.action);
     } finally { lock.releaseLock(); }
   });
@@ -271,8 +272,18 @@ function savePart_(p) {
   const folder = sub_('Parcalar'), name = p.partNo + '.json', body = JSON.stringify(p);
   const it = folder.getFilesByName(name);
   if (it.hasNext()) it.next().setContent(body); else folder.createFile(name, body, 'application/json');
+  const del = deletedParts_(); if (del[p.partNo]) { delete del[p.partNo]; setDeletedParts_(del); } // yeniden oluşturuldu
   return { ok: true };
 }
+// Silinen parça: dosyası çöpe, kaydı tutulur ki diğer telefonlar da kendi kopyasını silsin
+function deletePart_(partNo) {
+  if (!partNo) throw new Error('Parça yok');
+  const it = sub_('Parcalar').getFilesByName(partNo + '.json'); while (it.hasNext()) it.next().setTrashed(true);
+  const del = deletedParts_(); del[partNo] = new Date().toISOString(); setDeletedParts_(del);
+  return { ok: true };
+}
+function deletedParts_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('DELETED_PARTS') || '{}'); } catch (e) { return {}; } }
+function setDeletedParts_(o) { PropertiesService.getScriptProperties().setProperty('DELETED_PARTS', JSON.stringify(o)); }
 function listParts_() {
   const out = [], it = sub_('Parcalar').getFiles();
   while (it.hasNext()) { try { out.push(JSON.parse(it.next().getBlob().getDataAsString())); } catch (e) {} }

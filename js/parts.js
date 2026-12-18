@@ -13,13 +13,23 @@ export async function loadParts() {
       parts[p] = { ...spec, _dir: `parts/${p}/`, _source: 'dosya' };
     }
   } catch { /* çevrimdışı ve önbellekte yoksa sadece yerel parçalar */ }
+  for (const no of Object.keys(partTomb.all())) if (parts[no]?._source === 'dosya') delete parts[no];
   for (const p of await db.all('parts')) {
     parts[p.partNo] = { ...p, _dir: parts[p.partNo]?._dir || `parts/${p.partNo}/`, _source: 'cihaz' };
   }
   return parts;
 }
-export const savePart = p => { const { _dir, _source, ...rest } = p; return db.put('parts', rest); };
-export const deletePart = partNo => db.del('parts', partNo);
+// Silinen parçalar: buluttan geri gelmesin (aynı no ile yeniden oluşturulursa kayıt kalkar)
+const PT = 'deleted-parts';
+export const partTomb = {
+  all: () => { try { return JSON.parse(localStorage.getItem(PT) || '{}'); } catch { return {}; } },
+  set: o => localStorage.setItem(PT, JSON.stringify(o)),
+  has: no => !!partTomb.all()[no],
+  add: no => partTomb.set({ ...partTomb.all(), [no]: new Date().toISOString() }),
+  drop: no => { const o = partTomb.all(); if (o[no]) { delete o[no]; partTomb.set(o); } },
+};
+export const savePart = p => { const { _dir, _source, ...rest } = p; partTomb.drop(p.partNo); return db.put('parts', rest); };
+export const deletePart = partNo => { partTomb.add(partNo); return db.del('parts', partNo); };
 export const drawingSrc = part => part.drawing.dataUrl || part._dir + part.drawing.src;
 
 // Fotoğraf → küçültülmüş JPEG dataURL + boyutlar

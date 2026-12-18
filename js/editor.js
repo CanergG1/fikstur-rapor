@@ -269,8 +269,13 @@ function render() {
     a.download = `${part.partNo}.json`; a.click();
   };
   $('#del').onclick = async () => {
-    if (!confirm('Parça bu cihazdan silinsin mi? (Hazır dosya sürümü varsa o geri gelir.)')) return;
-    await deletePart(part.partNo); await db.del('photos', traceKey()); parts = await loadParts(); location.hash = '';
+    const admin = sync.isAdmin();
+    if (!confirm(admin ? `"${part.name}" parçası silinsin mi?\n\nBu telefondan ve Google'dan silinir; diğer telefonlardan da kalkar. Yapılmış raporlar silinmez.`
+      : `"${part.name}" parçası bu telefondan silinsin mi?\n\nGoogle'daki ortak kopyayı yalnızca yönetici silebilir; bu telefonda bir daha görünmez.`)) return;
+    const no = part.partNo;
+    await deletePart(no); await db.del('photos', traceKey());
+    if (admin) { try { await sync.deletePartCloud(no); } catch (e) { alert('Telefondan silindi, Google\'dan silinemedi: ' + e.message + '\nBu telefonda yine de geri gelmez.'); } }
+    parts = await loadParts(); location.hash = '';
   };
 }
 router();
