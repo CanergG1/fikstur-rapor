@@ -679,6 +679,7 @@ route();
 async function background() {
   if (!sync.getUrl() || !sync.getAuth() || !navigator.onLine) return;
   try { if (await sync.pullParts()) { parts = await loadParts(); if (!location.hash || location.hash === '#/') home(); } } catch { /* sessiz */ }
+  try { await sync.flushParts(); } catch { /* sonra */ }
   const n = await sync.flush(parts, { photos: !prefs.get().noPhotos });
   if (n) { toast(`${n} rapor buluta gönderildi`, 'ok'); if (!location.hash || location.hash === '#/') home(); }
 }

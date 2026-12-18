@@ -14,7 +14,9 @@ const TYPES = [['bukum_baslangic', 'Büküm başlangıcı'], ['bukum_bitis', 'B�
 let parts = await loadParts();
 let part = null, sel = null, addMode = false, msg = '';
 
-const persist = async (text = 'Kaydedildi') => { part.updatedAt = new Date().toISOString(); await savePart(part); parts[part.partNo] = { ...part, _source: 'cihaz' }; msg = text; };
+let upT;
+const upload = () => { clearTimeout(upT); upT = setTimeout(() => sync.flushParts().catch(() => {}), 3000); }; // değişiklik Google'a da gitsin
+const persist = async (text = 'Kaydedildi') => { part.updatedAt = new Date().toISOString(); await savePart(part); parts[part.partNo] = { ...part, _source: 'cihaz' }; msg = text; upload(); };
 const renumber = () => part.points.forEach((p, i) => { p.id = i + 1; p.label = `Nokta ${i + 1}`; });
 const unapprove = () => { part.approvedBy = ''; part.approvedAt = ''; };
 
@@ -48,6 +50,7 @@ async function decodeLink(s) {
 }
 
 async function router() {
+  sync.flushParts().then(n => { if (n && !location.hash) { loadParts().then(x => { parts = x; list(); }); } }).catch(() => {});
   const h = decodeURIComponent(location.hash.slice(1));
   if (h.startsWith('ice-aktar=')) {
     el.innerHTML = '<p class="card">İçe aktarılıyor…</p>';
@@ -65,7 +68,7 @@ window.addEventListener('hashchange', router);
 function list() {
   el.innerHTML = `<section class="card"><div class="row"><h2>Parçalar</h2><a class="btn" href="#yeni">+ Yeni ölçüm oluştur</a></div>
     ${Object.values(parts).map(p => `<div class="row"><a href="#${encodeURIComponent(p.partNo)}"><b>${esc(p.name)}</b> <small>${esc(p.partNo)}</small></a>
-      <small>${p.points.length} nokta · ${p.approvedBy ? '✔ onaylı' : '<span class="warn">onaysız</span>'}</small></div>`).join('') || '<p>Henüz parça yok.</p>'}
+      <small>${p.points.length} nokta · ${p.approvedBy ? '✔ onaylı' : '<span class="warn">onaysız</span>'} · ${p.cloudAt && p.cloudAt >= (p.updatedAt || '') ? '☁️ Google\'da' : '⏳ Google\'a gönderilecek'}</small></div>`).join('') || '<p>Henüz parça yok.</p>'}
     </section>
     <section class="card"><label class="btn">Dosyadan parça yükle (.json)<input type="file" accept="application/json,.json" id="imp" hidden></label></section>`;
   el.querySelector('#imp').onchange = async e => {
@@ -114,7 +117,11 @@ const canEdit = () => !!parseTraced(part.drawing);
 
 // Düzenleme için başlangıç: kayıtlı teknik resim fotoğrafı + köşeler; yoksa mevcut çizimin kendisi
 async function editState() {
-  const ph = await db.get('photos', traceKey()), t = part.trace, parsed = parseTraced(part.drawing);
+  let ph = await db.get('photos', traceKey()); const t = part.trace, parsed = parseTraced(part.drawing);
+  if (!ph && t?.poly?.length > 2) { // bu telefonda yoksa Google'daki teknik resim fotoğrafını al
+    const du = await sync.getPartImage(part.partNo);
+    if (du) { const blob = await (await fetch(du)).blob(); ph = { id: traceKey(), blob }; await db.put('photos', ph); }
+  }
   if (ph && t?.poly?.length > 2) {
     const img = await loadImg(URL.createObjectURL(ph.blob)), c = document.createElement('canvas');
     c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0);

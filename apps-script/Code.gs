@@ -73,7 +73,7 @@ function doGet(e) {
   return handle_(() => {
     const p = e.parameter || {};
     if (p.action === 'parts') { user_(p.token); return { ok: true, parts: listParts_(), deleted: deletedParts_() }; }
-    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 5, auth: true };
+    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 6, auth: true };
   });
 }
 function doPost(e) {
@@ -86,6 +86,7 @@ function doPost(e) {
     if (d.action === 'users') { admin_(me); return { ok: true, users: listUsers_() }; }
     if (d.action === 'reports') return { ok: true, reports: listReports_(d) };
     if (d.action === 'reportGet') return getReport_(d.id);
+    if (d.action === 'partImageGet') return { ok: true, dataUrl: getPartImage_(d.partNo) };
     const lock = LockService.getScriptLock(); lock.waitLock(30000);
     try {
       if (d.action === 'userSave') { admin_(me); return saveUser_(d.user, me); }
@@ -93,6 +94,7 @@ function doPost(e) {
       if (d.action === 'photo') return savePhoto_(d);
       if (d.action === 'part') return savePart_(d.part);
       if (d.action === 'partDelete') { admin_(me); return deletePart_(d.partNo); }
+      if (d.action === 'partImage') return savePartImage_(d.partNo, d.dataUrl);
       throw new Error('Bilinmeyen işlem: ' + d.action);
     } finally { lock.releaseLock(); }
   });
@@ -279,6 +281,7 @@ function savePart_(p) {
 function deletePart_(partNo) {
   if (!partNo) throw new Error('Parça yok');
   const it = sub_('Parcalar').getFilesByName(partNo + '.json'); while (it.hasNext()) it.next().setTrashed(true);
+  const im = child_(sub_('Parcalar'), 'Resimler').getFilesByName(imgName_(partNo)); while (im.hasNext()) im.next().setTrashed(true);
   const del = deletedParts_(); del[partNo] = new Date().toISOString(); setDeletedParts_(del);
   return { ok: true };
 }
@@ -320,4 +323,19 @@ const sub_ = name => child_(root_(), name);
 function child_(parent, name) {
   const it = parent.getFoldersByName(name);
   return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+// Parçanın teknik resim fotoğrafı (çizimi düzenlerken arka plan): Parcalar/Resimler
+const imgName_ = partNo => encodeURIComponent(partNo) + '.jpg';
+function savePartImage_(partNo, dataUrl) {
+  if (!partNo || !dataUrl) throw new Error('Resim yok');
+  const folder = child_(sub_('Parcalar'), 'Resimler'), name = imgName_(partNo);
+  const old = folder.getFilesByName(name); while (old.hasNext()) old.next().setTrashed(true);
+  folder.createFile(Utilities.newBlob(Utilities.base64Decode(dataUrl.split(',')[1]), 'image/jpeg', name));
+  return { ok: true };
+}
+function getPartImage_(partNo) {
+  const it = child_(sub_('Parcalar'), 'Resimler').getFilesByName(imgName_(partNo));
+  if (!it.hasNext()) return null;
+  return 'data:image/jpeg;base64,' + Utilities.base64Encode(it.next().getBlob().getBytes());
 }

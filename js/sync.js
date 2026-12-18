@@ -151,8 +151,35 @@ export async function flush(parts, { photos = true } = {}) {
 }
 
 export async function pushPart(part) {
-  const { _dir, _source, ...clean } = part;
+  const { _dir, _source, cloudAt, imgAt, ...clean } = part;
   return post({ action: 'part', part: clean });
+}
+// Telefondaki bütün parçaları (çizim ve teknik resim fotoğrafı dahil) Google'a yükle.
+// Yalnızca değişenler gider; telefondaki kopya yerinde kalır.
+let partsBusy = false;
+export async function flushParts() {
+  if (!getUrl() || !getAuth() || !navigator.onLine || partsBusy) return 0;
+  partsBusy = true; let n = 0;
+  try {
+    for (const p of await db.all('parts')) {
+      const ver = p.updatedAt || p.createdAt || '';
+      if (!ver) { p.updatedAt = new Date().toISOString(); await db.put('parts', p); }
+      const v = p.updatedAt;
+      if (!p.cloudAt || p.cloudAt < v) {
+        try { await pushPart(p); n++; await db.update('parts', p.partNo, x => { if (x.updatedAt === v) x.cloudAt = v; }); }
+        catch { continue; }
+      }
+      const ph = await db.get('photos', 'trace:' + p.partNo);
+      if (ph && (!p.imgAt || p.imgAt < v)) {
+        try { await post({ action: 'partImage', partNo: p.partNo, dataUrl: await blobToDataUrl(ph.blob) }); await db.update('parts', p.partNo, x => { x.imgAt = v; }); }
+        catch { /* Google kodu eskiyse resim sonra gider */ }
+      }
+    }
+  } finally { partsBusy = false; }
+  return n;
+}
+export async function getPartImage(partNo) {
+  try { return (await post({ action: 'partImageGet', partNo })).dataUrl; } catch { return null; }
 }
 // Buluttaki parçaları al; yereldekinden yeniyse üzerine yaz
 export async function pullParts() {
@@ -162,7 +189,7 @@ export async function pullParts() {
   for (const p of j.parts || []) {
     if (tomb[p.partNo] || gone[p.partNo]) continue; // bu telefonda ya da başkasınca silindi
     const local = await db.get('parts', p.partNo);
-    if (!local || (p.updatedAt || '') > (local.updatedAt || '')) { await db.put('parts', p); n++; }
+    if (!local || (p.updatedAt || '') > (local.updatedAt || '')) { await db.put('parts', { ...p, cloudAt: p.updatedAt || '', imgAt: local?.imgAt }); n++; }
   }
   // başka telefondan silinenleri burada da kaldır (silmeden sonra burada düzenlenmediyse)
   for (const [no, at] of Object.entries(gone)) {
