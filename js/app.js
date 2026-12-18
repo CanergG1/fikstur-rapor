@@ -3,6 +3,7 @@ import { loadParts, drawingSrc, blankDrawing } from './parts.js';
 import { renderDrawing } from './drawing.js';
 import { statusOf, limits, STATUS_TEXT, sampleStatus, reportCounts } from './tol.js';
 import * as sync from './sync.js';
+import * as V from './shifts.js';
 
 const app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -48,12 +49,13 @@ async function deleteReport(r) {
   for (const s of r.samples) for (const id of [...(s.photoIds || []), ...Object.values(s.docs || {}).flat()]) await db.del('photos', id);
   await db.del('reports', r.id);
 }
+const emptySample = () => ({ serial: '', sira: '', refakatNo: '', uretimTarihi: '', values: {}, photoIds: [], docs: {} });
 function newReport(part) {
-  const p = prefs.get();
-  return {
+  const p = prefs.get(), sh = V.newShift();
+  return { shifts: [sh], activeShift: sh.id,
     id: `${part.partNo}-${Date.now().toString(36)}`, partNo: part.partNo, date: today(),
-    shift: p.shift || '', operator: sync.me()?.name || p.operator || '', fixtureNo: p.fixtureNo || '', createdBy: sync.me()?.u || '',
-    samples: Array.from({ length: part.sampleCount }, () => ({ serial: '', refakatNo: '', uretimTarihi: '', values: {}, photoIds: [], docs: {} })),
+    shift: '', operator: sync.me()?.name || p.operator || '', fixtureNo: p.fixtureNo || '', createdBy: sync.me()?.u || '',
+    samples: Array.from({ length: part.sampleCount || 1 }, emptySample),
     approvals: { uretim: { name: '', at: '' }, kalite: { name: '', at: '' } },
     card: { ...emptyCard(), ...(part.cardDefaults || {}) },
     partSnap: { partNo: part.partNo, name: part.name, points: part.points }, // parça cihazdan silinse de Sheets'e gidebilsin
@@ -61,9 +63,13 @@ function newReport(part) {
   };
 }
 function migrate(r) {
-  for (const s of r.samples) { s.docs ??= {}; s.photoIds ??= []; s.refakatNo ??= ''; s.uretimTarihi ??= ''; }
+  for (const s of r.samples) { s.docs ??= {}; s.photoIds ??= []; s.refakatNo ??= ''; s.uretimTarihi ??= ''; s.sira ??= ''; }
   r.card = { ...emptyCard(), ...(r.card || {}) };
   r.sync ??= { state: 'none' };
+  r.approvals ??= {}; r.approvals.uretim ??= { name: '', at: '' }; r.approvals.kalite ??= { name: '', at: '' };
+  if (r.samples.length) V.ensureShifts(r);
+  r.cursor ??= { s: 0, p: 0 };
+  if (r.cursor.s >= r.samples.length) r.cursor = { s: Math.max(0, r.samples.length - 1), p: 0 };
   return r;
 }
 async function save(r, dirty = true) {
@@ -100,28 +106,105 @@ async function thumbs(el, ids, onRemove) {
   }
 }
 
+// Alttan açılan küçük form penceresi. fields: [{k, label, type:'text'|'select'|'textarea', value, options:[[v,t]]}]
+function ask({ title, text = '', fields = [], ok = 'Kaydet', danger = '' }) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'sheetbg';
+    d.innerHTML = `<form class="sheetdlg" role="dialog" aria-label="${esc(title)}"><h3>${esc(title)}</h3>${text ? `<p class="muted">${text}</p>` : ''}
+      ${fields.map(f => `<label>${esc(f.label)}${f.type === 'select' ? `<select name="${f.k}">${f.options.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(f.value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+        : f.type === 'textarea' ? `<textarea name="${f.k}" rows="2" placeholder="${esc(f.ph || '')}">${esc(f.value || '')}</textarea>`
+        : `<input name="${f.k}" value="${esc(f.value ?? '')}" placeholder="${esc(f.ph || '')}" ${f.num ? 'inputmode="numeric"' : ''}>`}</label>`).join('')}
+      <div class="dlgbtns"><button type="button" class="ghost" data-x="0">Vazgeç</button><button class="primary">${esc(ok)}</button></div>
+      ${danger ? `<button type="button" class="link danger" data-x="del">${esc(danger)}</button>` : ''}</form>`;
+    const done = v => { d.remove(); res(v); };
+    d.onclick = e => { if (e.target === d) done(null); };
+    d.querySelector('[data-x="0"]').onclick = () => done(null);
+    d.querySelector('[data-x="del"]')?.addEventListener('click', () => done('del'));
+    d.querySelector('form').onsubmit = e => { e.preventDefault(); done(Object.fromEntries(new FormData(e.target))); };
+    document.body.append(d);
+    d.querySelector('input,textarea')?.focus();
+  });
+}
+const SHIFT_OPTS = [1, 2, 3].map(n => [n, `${n}. vardiya (${V.SHIFT_HOURS[n]})`]);
+
+// Vardiyalar kartı (Kart ve Tablo sayfalarında)
+function shiftCard(r) {
+  const act = V.activeShift(r);
+  return `<section class="card" id="shifts"><div class="row"><h3>Vardiyalar</h3>
+      ${act ? `<button class="sm primary" data-sh="close">${act.no}. vardiyayı bitir</button>` : '<button class="sm primary" data-sh="open">+ Vardiya aç</button>'}</div>
+    <div class="shlist">${r.shifts.map(x => `<div class="shrow ${x.closed ? 'closed' : 'open'}">
+      <div><b>${V.shiftName(x)} <small class="muted">${V.SHIFT_HOURS[x.no]}</small></b>
+        <small class="muted">${V.camsIn(r, x)} cam · ${x.ops ? 'Fırın: ' + esc(x.ops) : 'fırın operatörü yazılmadı'}</small></div>
+      <div class="shact">${x.closed ? `<span class="chip">Kapandı</span><button class="sm ghost" data-sh="cont:${x.id}">Devam et</button>` : '<span class="chip ok">Açık</span>'}
+        <button class="sm" data-sh="edit:${x.id}" aria-label="${V.shiftName(x)} düzenle">Düzenle</button></div></div>`).join('')}</div>
+    <small class="muted">Ölçtüğünüz cam açık vardiyaya yazılır. Vardiya bitince fırın operatörlerini yazıp sonrakine geçin; kapanan vardiyaya Devam et ile dönülür.</small></section>`;
+}
+function bindShifts(r, rerender) {
+  app.querySelectorAll('[data-sh]').forEach(b => b.onclick = async () => {
+    const [a, id] = b.dataset.sh.split(':'), sh = r.shifts.find(x => x.id === id);
+    if (a === 'close') {
+      const cur = V.activeShift(r);
+      const v = await ask({ title: `${cur.no}. vardiyayı bitir`, text: `${V.camsIn(r, cur)} cam bu vardiyada ölçüldü. Sonraki camlar ${V.nextNo(cur.no)}. vardiyaya yazılır.`,
+        fields: [{ k: 'ops', label: `${cur.no}. vardiya fırın operatörleri`, type: 'textarea', value: cur.ops, ph: 'ör. Ali Kaya, Veli Can' }], ok: `Bitir, ${V.nextNo(cur.no)}. vardiyaya geç` });
+      if (!v) return;
+      const nx = V.closeShift(r, cur, v.ops.trim()); toast(`${nx.no}. vardiya başladı`, 'ok');
+    } else if (a === 'open') {
+      const last = r.shifts[r.shifts.length - 1];
+      const v = await ask({ title: 'Yeni vardiya aç', fields: [{ k: 'no', label: 'Vardiya', type: 'select', value: last ? V.nextNo(last.no) : V.clockShift(), options: SHIFT_OPTS }], ok: 'Aç' });
+      if (!v) return;
+      const nx = V.newShift(+v.no); r.shifts.push(nx); r.activeShift = nx.id;
+    } else if (a === 'cont') {
+      V.reopenShift(r, sh); toast(`${sh.no}. vardiyaya devam ediliyor`, 'ok');
+    } else if (a === 'edit') {
+      const v = await ask({ title: `${V.shiftName(sh)} düzenle`, fields: [
+        { k: 'no', label: 'Vardiya', type: 'select', value: sh.no, options: SHIFT_OPTS },
+        { k: 'ops', label: 'Fırın operatörleri', type: 'textarea', value: sh.ops, ph: 'ör. Ali Kaya, Veli Can' }], danger: 'Bu vardiyayı sil' });
+      if (!v) return;
+      if (v === 'del') {
+        const n = V.camsIn(r, sh);
+        if (!confirm(`${V.shiftName(sh)} silinsin mi?${n ? `\n\n${n} camın vardiyası boş kalır (ölçümler silinmez).` : ''}`)) return;
+        V.removeShift(r, sh);
+      } else { sh.no = +v.no; sh.ops = v.ops.trim(); }
+    }
+    await save(r); rerender();
+  });
+}
+// Cam ekle / çıkar
+async function addCam(r) { r.samples.push(emptySample()); await save(r); toast(`Cam ${r.samples.length} eklendi`, 'ok'); }
+async function removeCam(r, part, i) {
+  const s = r.samples[i], has = Object.keys(s.values).length || s.photoIds.length || Object.values(s.docs).flat().length || s.serial || s.sira;
+  if (r.samples.length === 1) return toast('Raporda en az bir cam olmalı', 'nok');
+  if (!confirm(`Cam ${i + 1} rapordan çıkarılsın mı?${has ? '\n\nBu camın ölçümleri ve fotoğrafları da silinir.' : ''}\nSonraki camların numarası bir azalır.`)) return false;
+  for (const id of [...s.photoIds, ...Object.values(s.docs).flat()]) await db.del('photos', id);
+  r.samples.splice(i, 1);
+  r.cursor = { s: Math.min(r.cursor.s, r.samples.length - 1), p: 0 };
+  await save(r); toast('Cam çıkarıldı', 'ok'); return true;
+}
+const camShiftSelect = (r, s) => `<select data-camv>${s.v ? '' : '<option value="">— seçilmedi</option>'}${r.shifts.map(x => `<option value="${x.id}" ${x.id === s.v ? 'selected' : ''}>${V.shiftName(x)}${x.closed ? '' : ' (açık)'}</option>`).join('')}</select>`;
+
 // ---------- ortak parçalar ----------
 function shell({ title, sub = '', back = '#/', tabs = '', body }) {
   const on = !!sync.getUrl(), who = sync.me();
   document.onkeydown = null;
+  const same = shell.last === location.hash, y = window.scrollY; shell.last = location.hash;
   app.innerHTML = `<header class="top">
       ${back ? `<a class="back" href="${back}" aria-label="Geri">‹</a>` : '<span class="logo">FK</span>'}
       <div class="ttl"><b>${esc(title)}</b>${sub ? `<small>${sub}</small>` : ''}</div>
       ${who ? `<a class="cloud on" href="#/ayarlar" title="Ayarlar">👤 ${esc(who.name.split(' ')[0])}</a>` : on ? '' : '<a class="cloud" href="#/ayarlar">Bulut yok</a>'}
     </header>
     <main class="view ${tabs ? 'has-tabs' : ''}">${body}</main>${tabs}`;
-  window.scrollTo(0, 0);
+  window.scrollTo(0, same ? y : 0); // aynı sayfa yenilenince yer kaymasın
 }
 function tabbar(r, active) {
   const t = [['kayit', 'Kart'], ['olcum', 'Ölçüm'], ['tablo', 'Tablo'], ['bitir', 'Bitir']];
   return `<nav class="tabbar">${t.map(([k, l], i) =>
     `<a href="#/${k}/${encodeURIComponent(r.id)}" class="${k === active ? 'on' : ''}"><span>${i + 1}</span>${l}</a>`).join('')}</nav>`;
 }
-function camChips(r, part, cur) {
+function camChips(r, part, cur, add = false) {
   return `<div class="cams">${r.samples.map((x, i) => {
     const st = sampleStatus(x, part);
-    return `<button data-cam="${i}" class="cam ${st} ${i === cur ? 'on' : ''}" aria-label="Cam ${i + 1}">${i + 1}</button>`;
-  }).join('')}</div>`;
+    return `<button data-cam="${i}" class="cam ${st} ${i === cur ? 'on' : ''}" aria-label="Cam ${i + 1}${x.sira ? ', üretimde ' + esc(x.sira) + '.' : ''}">${i + 1}${x.sira ? `<small>#${esc(x.sira)}</small>` : ''}</button>`;
+  }).join('')}${add ? '<button class="cam add" data-addcam aria-label="Cam ekle">+</button>' : ''}</div>`;
 }
 const chip = ([cls, text]) => `<span class="chip ${cls}">${text}</span>`;
 function progress(c) {
@@ -145,6 +228,7 @@ async function home() {
   shell({ title: 'Fikstür Kontrol', back: '', body: `
     ${hero}
     ${pending.length && sync.getUrl() ? `<div class="banner">${pending.length} rapor buluta gönderilmedi <button id="flush" class="sm">Şimdi gönder</button></div>` : ''}
+    ${sync.myDept() ? `<h2 class="sec">${DEPT[sync.myDept()]} onayı bekleyen raporlar</h2><div class="list" id="pend"><p class="empty">Yükleniyor…</p></div>` : ''}
     <h2 class="sec">Camlar</h2>
     <input id="q" class="search" type="search" placeholder="🔍 Cam ara: ürün kodu, ad veya müşteri" value="${esc(home.q || '')}" autocomplete="off">
     <div id="plist">${Object.values(parts).map(p => `<article class="part" data-s="${esc(norm([p.partNo, p.name, p.customer].join(' ')))}">
@@ -174,6 +258,7 @@ async function home() {
   };
   q.oninput = filter; filter();
   fillReports(app.querySelector('#today'), { date: today() }, reports.filter(r => r.date === today()));
+  if (sync.myDept()) fillPending(app.querySelector('#pend'), sync.myDept());
   app.querySelectorAll('[data-new]').forEach(b => b.onclick = async () => {
     const r = newReport(parts[b.dataset.new]); await save(r); nav(`#/kayit/${encodeURIComponent(r.id)}`);
   });
@@ -192,16 +277,20 @@ async function record(r, part) {
   shell({ title: part.name, sub: `Kart ve fotoğraflar · Cam ${s + 1}/${r.samples.length}`, tabs: tabbar(r, 'kayit'), body: `
     <section class="card"><h3>Rapor bilgileri</h3><div class="grid2">
       <label>Tarih<input type="date" data-f="date" value="${esc(r.date)}"></label>
-      <label>Vardiya<input data-f="shift" value="${esc(r.shift)}" placeholder="ör. A"></label>
-      <label>Operatör<input data-f="operator" value="${esc(r.operator)}"></label>
-      <label>Fikstür no<input data-f="fixtureNo" value="${esc(r.fixtureNo)}"></label></div></section>
+      <label>Fikstür no<input data-f="fixtureNo" value="${esc(r.fixtureNo)}"></label>
+      <label class="span2">Ölçen (kalite)<input data-f="operator" value="${esc(r.operator)}"></label></div></section>
+    ${shiftCard(r)}
     <details class="card" ${r.card.isEmriNo ? '' : 'open'}>
       <summary><h3>İş emri kartı</h3><small class="muted">${esc(r.card.isEmriNo || 'girilmedi')} · ${esc(r.card.mamulKodu)}</small></summary>
       <div class="grid2">${CARD_FIELDS.map(([k, t]) => `<label class="${k === 'muhNotu' || k === 'mamulAdi' ? 'span2' : ''}">${t}<input data-c="${k}" value="${esc(r.card[k])}"></label>`).join('')}</div>
     </details>
-    <section class="card"><h3>Cam seç</h3>${camChips(r, part, s)}
+    <section class="card"><div class="row"><h3>Camlar <small class="muted">${r.samples.length} adet</small></h3>
+        <button class="link danger" id="rmcam">Cam ${s + 1}'i çıkar</button></div>
+      ${camChips(r, part, s, true)}
       <div class="grid2">
-        <label>Cam ${s + 1} — ID / sıra no<input data-k="serial" value="${esc(sample.serial)}"></label>
+        <label>Üretimdeki sırası<input data-k="sira" inputmode="numeric" value="${esc(sample.sira)}" placeholder="ör. 13 (boş kalabilir)"></label>
+        <label>Vardiyası${camShiftSelect(r, sample)}</label>
+        <label>Cam ID / seri no<input data-k="serial" value="${esc(sample.serial)}"></label>
         <label>Refakat kartı no<input data-k="refakatNo" value="${esc(sample.refakatNo)}"></label></div></section>
     <section class="card"><h3>Cam ${s + 1} fotoğrafları</h3><div class="docs">
       ${DOC_KINDS.map(([k, t]) => `<div class="doc"><div class="dh"><b>${t}</b>
@@ -211,11 +300,15 @@ async function record(r, part) {
     <button class="primary block big" id="go">Ölçüme başla →</button>` });
   app.querySelectorAll('[data-f]').forEach(i => i.onchange = () => {
     r[i.dataset.f] = i.value; save(r);
-    if (i.dataset.f !== 'date') prefs.set({ [i.dataset.f]: i.value });
+    if (i.dataset.f === 'fixtureNo') prefs.set({ fixtureNo: i.value });
   });
   app.querySelectorAll('[data-c]').forEach(i => i.onchange = () => { r.card[i.dataset.c] = i.value; save(r); });
-  app.querySelectorAll('[data-k]').forEach(i => i.onchange = () => { sample[i.dataset.k] = i.value; save(r); });
+  app.querySelectorAll('[data-k]').forEach(i => i.onchange = () => { sample[i.dataset.k] = i.value.trim(); save(r).then(() => i.dataset.k === 'sira' && record(r, part)); });
+  app.querySelector('[data-camv]').onchange = e => { sample.v = e.target.value; save(r).then(() => record(r, part)); };
   app.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => { r.cursor = { s: +b.dataset.cam, p: 0 }; save(r, false).then(() => record(r, part)); });
+  app.querySelector('[data-addcam]').onclick = async () => { await addCam(r); r.cursor = { s: r.samples.length - 1, p: 0 }; await save(r, false); record(r, part); };
+  app.querySelector('#rmcam').onclick = async () => { if (await removeCam(r, part, s)) record(r, part); };
+  bindShifts(r, () => record(r, part));
   app.querySelector('#go').onclick = () => nav(`#/olcum/${encodeURIComponent(r.id)}`);
   app.querySelectorAll('[data-doc]').forEach(inp => inp.onchange = async () => {
     const k = inp.dataset.doc;
@@ -243,8 +336,11 @@ async function measure(r, part) {
   const g = gaugeHTML(pt), L = limits(pt);
   let buf = sample.values[pt.id] === undefined ? '' : String(sample.values[pt.id]);
   const keys = [['7'], ['8'], ['9'], ['del', '⌫'], ['4'], ['5'], ['6'], ['clr', 'Sil'], ['1'], ['2'], ['3'], ['prev', '‹ Geri'], ['±', '±'], ['0'], ['.', ','], ['next', 'İleri ›']];
+  const vs = V.shiftOf(r, sample) || V.activeShift(r);
   shell({ title: part.name, sub: `Cam <b>${s + 1}</b>/${r.samples.length} · Nokta <b>${p + 1}</b>/${part.points.length}`, tabs: tabbar(r, 'olcum'), body: `
     ${camChips(r, part, s)}
+    <div class="camline"><label>Cam ${s + 1} üretimde kaçıncı?<input id="sira" inputmode="numeric" value="${esc(sample.sira)}" placeholder="—"></label>
+      <button class="sm" id="vbtn">${vs ? V.shiftName(vs) : 'Vardiya yok'}${V.activeShift(r) ? ' · Bitir' : ''}</button></div>
     <div class="dwbox" id="dw"></div>
     <section class="pcard" id="pc">
       <div class="ph"><span class="pnum">${pt.id}</span><div><b>${esc(pt.label)}</b><small class="muted">${esc(pt.method || '')}</small></div></div>
@@ -273,7 +369,7 @@ async function measure(r, part) {
   const commit = async () => {
     const v = Number(buf);
     const had = sample.values[pt.id];
-    if (buf === '' || buf === '-' || !Number.isFinite(v)) delete sample.values[pt.id]; else sample.values[pt.id] = v;
+    if (buf === '' || buf === '-' || !Number.isFinite(v)) delete sample.values[pt.id]; else { sample.values[pt.id] = v; V.stamp(r, sample); }
     if (had !== sample.values[pt.id]) await save(r); else await save(r, false);
     if (statusOf(sample.values[pt.id], pt) === 'nok') navigator.vibrate?.(200);
   };
@@ -305,6 +401,19 @@ async function measure(r, part) {
     if (k) { e.preventDefault(); press(k); }
   };
   app.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => go(0, +b.dataset.cam));
+  app.querySelector('#sira').onchange = async e => { sample.sira = e.target.value.trim(); await save(r); };
+  app.querySelector('#vbtn').onclick = async () => {
+    const cur = V.activeShift(r);
+    if (!cur) return nav(`#/kayit/${encodeURIComponent(r.id)}`);
+    await commit();
+    const v = await ask({ title: `${cur.no}. vardiyayı bitir`, text: `${V.camsIn(r, cur)} cam bu vardiyada ölçüldü. Sonraki camlar ${V.nextNo(cur.no)}. vardiyaya yazılır. Vardiyaları Kart sayfasından düzenleyebilirsiniz.`,
+      fields: [{ k: 'ops', label: `${cur.no}. vardiya fırın operatörleri`, type: 'textarea', value: cur.ops, ph: 'ör. Ali Kaya, Veli Can' }], ok: `Bitir, ${V.nextNo(cur.no)}. vardiyaya geç` });
+    if (!v) return;
+    const nx = V.closeShift(r, cur, v.ops.trim());
+    // bu camda henüz değer yoksa yeni vardiyaya geçsin
+    if (!Object.keys(sample.values).length) delete sample.v;
+    await save(r); toast(`${nx.no}. vardiya başladı`, 'ok'); measure(r, part);
+  };
   app.querySelector('#photo').onchange = async e => {
     toast('Fotoğraf ekleniyor…');
     sample.photoIds.push(...await addPhotos(e.target.files, `${r.id}-${s}-p${pt.id}`));
@@ -315,12 +424,15 @@ async function measure(r, part) {
 }
 
 // ---------- 3. Tablo ----------
-function tableHTML(r, part) {
+function tableHTML(r, part, { edit = false } = {}) {
   // nokta adları artık "Nokta n": ayrı sütun gereksizse gösterme
   const named = part.points.some(pt => pt.label && !/^Nokta \d+$/.test(pt.label));
   const L = x => (named ? x : '');
   return `<table class="grid ${named ? '' : 'nolbl'}">
     <thead><tr><th class="st">No</th>${L('<th class="lbl">Nokta</th>')}${r.samples.map((_, i) => `<th>${i + 1}</th>`).join('')}</tr>
+      <tr class="sub sira"><th class="st" title="Üretimdeki sırası">Sıra</th>${L('<th class="lbl">Üretimdeki sırası</th>')}${r.samples.map((s, i) =>
+        `<th>${edit ? `<input data-sira="${i}" inputmode="numeric" value="${esc(s.sira)}" aria-label="Cam ${i + 1} üretim sırası">` : esc(s.sira)}</th>`).join('')}</tr>
+      ${r.shifts?.length > 1 || edit ? `<tr class="sub"><th class="st" title="Vardiya">Vrd</th>${L('<th class="lbl">Vardiya</th>')}${r.samples.map(s => `<th>${V.shiftOf(r, s)?.no ?? ''}</th>`).join('')}</tr>` : ''}
       <tr class="sub"><th class="st">ID</th>${L('<th class="lbl">Cam ID</th>')}${r.samples.map(s => `<th>${esc(s.serial)}</th>`).join('')}</tr></thead>
     <tbody>${part.points.map(pt => `<tr><td class="st">${pt.id}</td>${L(`<td class="lbl">${esc(pt.label)}</td>`)}
       ${r.samples.map((s, i) => { const v = s.values[pt.id];
@@ -330,8 +442,14 @@ function tableHTML(r, part) {
 }
 function table(r, part) {
   shell({ title: part.name, sub: 'Tüm ölçümler · hücreye dokun → düzenle', tabs: tabbar(r, 'tablo'),
-    body: `<section class="card flush"><div class="scroll">${tableHTML(r, part)}</div></section>
-      <p class="legend">${chip(['ok', 'Kabul'])} ${chip(['sartli', 'Şartlı kabul'])} ${chip(['nok', 'Red'])}</p>` });
+    body: `<section class="card flush"><div class="scroll">${tableHTML(r, part, { edit: true })}</div></section>
+      <p class="legend">${chip(['ok', 'Kabul'])} ${chip(['sartli', 'Şartlı kabul'])} ${chip(['nok', 'Red'])} <small class="muted">Sıra: camın üretimdeki sırası (boş kalabilir)</small></p>
+      <div class="row2"><button class="ghost" id="addcam">+ Cam ekle</button><button class="ghost danger" id="rmlast">− Son camı çıkar</button></div>
+      ${shiftCard(r)}` });
+  app.querySelectorAll('[data-sira]').forEach(i => i.onchange = () => { r.samples[+i.dataset.sira].sira = i.value.trim(); save(r); });
+  app.querySelector('#addcam').onclick = async () => { await addCam(r); table(r, part); };
+  app.querySelector('#rmlast').onclick = async () => { if (await removeCam(r, part, r.samples.length - 1)) table(r, part); };
+  bindShifts(r, () => table(r, part));
   app.querySelectorAll('td[data-s]').forEach(td => td.onclick = () => {
     r.cursor = { s: +td.dataset.s, p: part.points.findIndex(x => x.id === +td.dataset.p) };
     save(r, false).then(() => nav(`#/olcum/${encodeURIComponent(r.id)}`));
@@ -348,12 +466,10 @@ function finish(r, part) {
     if (st === 'nok' || st === 'sartli') issues.push({ i, pt, v: s.values[pt.id], st });
   }));
   const on = !!sync.getUrl(), ss = r.sync.state;
-  const ap = (k, t) => `<div class="aprow"><div><b>${t}</b>${r.approvals[k].at ? `<small class="muted">${new Date(r.approvals[k].at).toLocaleString('tr-TR')}</small>` : ''}</div>
-      <input placeholder="Ad soyad" data-ap="${k}" value="${esc(r.approvals[k].name)}">
-      <button data-sign="${k}" class="${r.approvals[k].at ? 'done' : ''}">${r.approvals[k].at ? '✓ Onaylı' : 'Onayla'}</button></div>`;
+  const ap = k => approvalRow(r, k, on);
   shell({ title: part.name, sub: 'Karar, onay ve gönderim', tabs: tabbar(r, 'bitir'), body: `
     <section class="tiles">
-      <div><b>${c.measured}<small>/${r.samples.length}</small></b><span>Ölçülen cam</span></div>
+      <div><b>${c.measured}<small>/${r.samples.length}</small></b><span>Ölçülen</span></div>
       <div class="ok"><b>${c.ok}</b><span>Kabul</span></div>
       <div class="sartli"><b>${c.sartli}</b><span>Şartlı</span></div>
       <div class="nok"><b>${c.nok}</b><span>Red</span></div>
@@ -364,7 +480,8 @@ function finish(r, part) {
     <section class="card"><h3>Karar</h3>
       <div class="seg">${['Kabul', 'Şartlı Kabul', 'Red'].map(d => `<button data-dec="${d}" class="${d === r.decision ? 'on ' : ''}${{ Kabul: 'ok', 'Şartlı Kabul': 'sartli', Red: 'nok' }[d]}">${d}${d === sug ? '<small>önerilen</small>' : ''}</button>`).join('')}</div>
       <label>Not<textarea id="note" rows="2" placeholder="Şartlı kabul gerekçesi, gözlem…">${esc(r.note)}</textarea></label></section>
-    <section class="card"><h3>Onaylar</h3>${ap('uretim', 'Üretim')}${ap('kalite', 'Kalite')}</section>
+    <section class="card"><h3>Onaylar</h3>${ap('uretim')}${ap('kalite')}
+      ${sync.myDept() ? '' : '<small class="muted">Bölümünüz atanmamış: yönetici Ayarlar → Kullanıcı yönetimi\'nden Üretim veya Kalite seçer.</small>'}</section>
     <section class="card"><h3>Gönder ve PDF</h3>
       ${on ? `<p class="muted">${ss === 'sent' ? `Gönderildi: ${new Date(r.sync.at).toLocaleString('tr-TR')}${r.sync.folderUrl ? ` · <a href="${esc(r.sync.folderUrl)}" target="_blank" rel="noopener">Drive klasörü</a>` : ''}`
         : ss === 'error' ? `<span class="nokt">Gönderilemedi: ${esc(r.sync.msg)}</span> İnternet gelince otomatik denenecek.`
@@ -381,12 +498,8 @@ function finish(r, part) {
   });
   app.querySelectorAll('[data-dec]').forEach(b => b.onclick = async () => { r.decision = b.dataset.dec; await save(r); finish(r, part); });
   app.querySelector('#note').onchange = e => { r.note = e.target.value; save(r); };
-  app.querySelectorAll('[data-ap]').forEach(i => i.onchange = () => { r.approvals[i.dataset.ap].name = i.value; save(r); });
-  app.querySelectorAll('[data-sign]').forEach(b => b.onclick = async () => {
-    const a = r.approvals[b.dataset.sign];
-    if (!a.name) return toast('Önce ad soyad yazın', 'nok');
-    a.at = a.at ? '' : new Date().toISOString(); await save(r); finish(r, part);
-  });
+  bindApprovals(r, part, () => finish(r, part));
+  pullApprovals(r, () => location.hash.startsWith('#/bitir/') && finish(r, part));
   const phBox = app.querySelector('#ph');
   if (phBox) phBox.onchange = () => prefs.set({ noPhotos: !phBox.checked });
   app.querySelector('#send').onclick = async () => {
@@ -408,8 +521,45 @@ function finish(r, part) {
   };
 }
 
+// ---------- Onaylar (bölüme göre) ----------
+const DEPT = { uretim: 'Üretim', kalite: 'Kalite' };
+const when = at => new Date(at).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+function approvalRow(r, k, on = true) {
+  const a = r.approvals[k], can = on && sync.myDept() === k;
+  return `<div class="aprow ${a.at ? 'done' : ''}"><div><b>${DEPT[k]} onayı</b>
+      <small class="muted">${a.at ? `✓ ${esc(a.name)} · ${when(a.at)}` : can ? 'Bu onayı siz verirsiniz' : `${DEPT[k]} bölümü onaylayacak`}</small></div>
+    ${can ? (a.at ? `<button class="sm ghost" data-ap="${k}:undo">Geri al</button>` : `<button class="sm primary" data-ap="${k}">Onayla</button>`)
+      : chip(a.at ? ['ok', 'Onaylı'] : ['', 'Bekliyor'])}</div>`;
+}
+// own: bu telefondaki rapor (önce gönderilir); değilse buluttaki rapor
+function bindApprovals(r, part, rerender, own = true) {
+  app.querySelectorAll('[data-ap]').forEach(b => b.onclick = async () => {
+    const [k, undo] = b.dataset.ap.split(':');
+    if (!undo && !r.decision) return toast('Önce karar verilmeli', 'nok');
+    if (undo && !confirm(`${DEPT[k]} onayı geri alınsın mı?`)) return;
+    b.disabled = true; b.textContent = '…';
+    try {
+      if (own && (r.sync.state !== 'sent' || !r.sync.full)) await sync.sendReport(r, part, { photos: false });
+      r.approvals = await sync.approve(r.id, k, !!undo);
+      if (own) await db.update('reports', r.id, cur => { cur.approvals = r.approvals; });
+      toast(undo ? 'Onay geri alındı' : `${DEPT[k]} onayı verildi ✓`, 'ok');
+    } catch (e) { toast(e.message, 'nok'); }
+    rerender();
+  });
+}
+// Başka telefondan verilen onayı bu telefondaki rapora al
+async function pullApprovals(r, rerender) {
+  if (!r.sync?.full || !navigator.onLine || !sync.getAuth()) return;
+  try {
+    const c = await sync.getCloudReport(r.id);
+    if (!c?.approvals || JSON.stringify(c.approvals) === JSON.stringify(r.approvals)) return;
+    r.approvals = c.approvals; await db.update('reports', r.id, cur => { cur.approvals = c.approvals; });
+    rerender();
+  } catch { /* sessiz */ }
+}
+
 // ---------- PDF ----------
-async function output(r, part, { back, readonly } = {}) {
+async function output(r, part, { back, readonly, reload } = {}) {
   const allStatuses = {};
   for (const pt of part.points) {
     const st = r.samples.map(s => statusOf(s.values[pt.id], pt));
@@ -418,11 +568,12 @@ async function output(r, part, { back, readonly } = {}) {
   const ap = k => `${esc(r.approvals[k].name)}<br><small>${r.approvals[k].at ? new Date(r.approvals[k].at).toLocaleString('tr-TR') : ''}</small>`;
   const m = (a, b, c, d) => `<tr><th>${a}</th><td>${esc(b)}</td><th>${c}</th><td>${esc(d)}</td></tr>`;
   shell({ title: readonly ? 'Rapor (salt okunur)' : 'PDF önizleme', sub: esc(part.name) + (readonly && r.createdBy ? ' · ' + esc(r.operator) : ''), back: back || `#/bitir/${encodeURIComponent(r.id)}`, body: `
+    ${readonly ? `<section class="card no-print"><h3>Onaylar</h3>${approvalRow(r, 'uretim')}${approvalRow(r, 'kalite')}</section>` : ''}
     <div class="no-print pdfbar"><button class="primary" onclick="print()">PDF olarak kaydet / Yazdır</button>
       <small class="muted">iPhone: Yazdır → önizlemeyi iki parmakla büyüt → Paylaş → Dosyalar'a kaydet.</small></div>
     <article class="sheet">
       <header class="phead"><div><h1>FİKSTÜR ÖLÇÜM RAPORU</h1>${esc(part.customer || '')} — ${esc(part.name)}</div>
-        <table class="meta">${m('Parça No', part.partNo, 'Tarih', r.date)}${m('Fikstür', r.fixtureNo, 'Vardiya', r.shift)}
+        <table class="meta">${m('Parça No', part.partNo, 'Tarih', r.date)}${m('Fikstür', r.fixtureNo, 'Vardiya', V.shiftSummary(r))}
           ${m('Operatör', r.operator, 'Karar', r.decision)}${m('İş emri', r.card.isEmriNo, 'KD', r.card.kdNo)}
           ${m('Mamul kodu', r.card.mamulKodu, 'Teknik resim', r.card.teknikResim)}${m('Kalınlık', r.card.kalinlik, 'En x Boy', r.card.enBoy)}</table></header>
       <div class="pbody"><div id="pdw" class="pdw"></div><div class="ptbl">${tableHTML(r, part)}</div></div>
@@ -435,6 +586,7 @@ async function output(r, part, { back, readonly } = {}) {
       <div class="pphotos" id="pph"></div>
     </article>` });
   app.querySelector('#pdw').append(renderDrawing(part, { statuses: allStatuses }));
+  if (readonly) bindApprovals(r, part, reload || (() => output(r, part, { back, readonly })), false);
   const pph = app.querySelector('#pph');
   for (const [i, s] of r.samples.entries()) {
     const list = [...DOC_KINDS.flatMap(([k, t]) => (s.docs[k] || []).map(id => [id, t])), ...s.photoIds.map(id => [id, 'Nokta fotoğrafı'])];
@@ -449,17 +601,19 @@ async function output(r, part, { back, readonly } = {}) {
 
 // ---------- Herkesin raporları ----------
 const norm = t => String(t || '').toLocaleLowerCase('tr').replace(/\s+/g, '');
-const DEC = { Kabul: 'ok', 'Şartlı kabul': 'sartli', 'Şartlı': 'sartli', Red: 'nok' };
+const DEC = { Kabul: 'ok', 'Şartlı kabul': 'sartli', 'Şartlı Kabul': 'sartli', 'Şartlı': 'sartli', Red: 'nok' };
 // Buluttaki (herkesin) ve bu telefondaki raporları birleştirip listeler
 async function fillReports(box, opts, local) {
   const row = (r, mine) => {
     const dec = r.decision || (mine ? (r.completed ? '' : 'Devam ediyor') : '');
     const cnt = mine ? (() => { const p = parts[r.partNo]; if (!p) return ''; const c = reportCounts(r, p); return `${c.filled}/${c.total} ölçüm`; })()
       : `${r.measured} cam · ${r.ok} K / ${r.sartli} Ş / ${r.nok} R`;
+    const ap = mine ? ['uretim', 'kalite'].filter(k => r.approvals?.[k]?.at) : [r.uretimOnay && 'uretim', r.kaliteOnay && 'kalite'].filter(Boolean);
+    const sh = mine ? V.shiftSummary(r) : r.shift;
     const href = mine ? `#/${r.completed ? 'bitir' : 'kayit'}/${encodeURIComponent(r.id)}` : `#/bulut/${encodeURIComponent(r.id)}`;
     const name = parts[r.partNo]?.name || r.partName || r.partNo;
     return `<a class="ritem" href="${href}"><div><b>${esc(fmtDate(r.date))} · ${esc(opts.partNo ? (r.operator || '') : name)}</b>
-      <small class="muted">${opts.partNo ? '' : esc(r.operator || '') + ' · '}${r.shift ? 'Vardiya ' + esc(r.shift) + ' · ' : ''}${esc(cnt)}${mine ? ' · bu telefonda' : ''}</small></div>
+      <small class="muted">${opts.partNo ? '' : esc(r.operator || '') + ' · '}${sh ? esc(shortShift(sh)) + ' · ' : ''}${esc(cnt)}${ap.length ? ' · ' + ap.map(k => DEPT[k] + ' ✓').join(' ') : ''}${mine ? ' · bu telefonda' : ''}</small></div>
       <div class="chips">${dec ? chip([DEC[dec] || '', dec]) : ''}</div></a>`;
   };
   const show = (cloud, note) => {
@@ -472,6 +626,16 @@ async function fillReports(box, opts, local) {
   const { list, error, stale } = await sync.listReports(opts);
   if (box.isConnected) show(list, error ? (stale ? 'Son alınan liste gösteriliyor: ' : 'Diğer telefonların raporları alınamadı: ') + error : '');
 }
+// "1. vardiya (fırın: …); 2. vardiya" → "1-2. vardiya"; eski metin ("A") → "Vardiya A"
+const shortShift = t => { const n = [...String(t).matchAll(/([123])\. vardiya/g)].map(m => m[1]); return n.length ? n.join('-') + '. vardiya' : 'Vardiya ' + t; };
+async function fillPending(box, dept) {
+  const { list, error } = await sync.listReports({ pending: dept, limit: 50 });
+  if (!box.isConnected) return;
+  if (error && !list.length) { box.innerHTML = `<p class="muted small">${esc(error)}</p>`; return; }
+  box.innerHTML = list.map(r => `<a class="ritem" href="#/bulut/${encodeURIComponent(r.id)}"><div><b>${esc(fmtDate(r.date))} · ${esc(parts[r.partNo]?.name || r.partName || r.partNo)}</b>
+      <small class="muted">${esc(r.operator)} · ${r.measured} cam · ${r.ok} K / ${r.sartli} Ş / ${r.nok} R</small></div>
+      <div class="chips">${chip([DEC[r.decision] || '', r.decision])}</div></a>`).join('') || '<p class="empty">Onay bekleyen rapor yok 👍</p>';
+}
 const fmtDate = d => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d.split('-').reverse().join('.') : d || '');
 
 // Cam sayfası: çizim, yeni rapor, bu camın son raporları
@@ -481,7 +645,7 @@ async function partPage(partNo) {
   const local = (await db.all('reports')).map(migrate).filter(r => r.partNo === partNo);
   shell({ title: p.name, sub: `${esc(p.partNo)}${p.customer ? ' · ' + esc(p.customer) : ''}`, body: `
     <section class="card"><div id="pdraw"></div>
-      <div class="row"><button class="primary" id="pnew">+ Yeni rapor</button>
+      <div class="row2"><button class="primary" id="pnew">+ Yeni rapor</button>
         <a class="ghost" href="editor.html#${encodeURIComponent(p.partNo)}">Noktalar / çizim</a></div></section>
     <h2 class="sec">Son raporlar</h2><div class="list" id="prep"></div>` });
   app.querySelector('#pdraw').append(renderDrawing(p, {}));
@@ -498,7 +662,7 @@ async function cloudReport(id) {
   migrate(r);
   const snap = r.partSnap || {}, local = parts[r.partNo];
   const part = local || { ...snap, partNo: r.partNo, drawing: blankDrawing(), sampleCount: r.samples.length };
-  output(r, part, { back: '#/', readonly: true });
+  output(r, part, { back: '#/', readonly: true, reload: () => cloudReport(id) });
 }
 
 // ---------- Ayarlar ----------
@@ -557,17 +721,16 @@ function settings() {
   const p = prefs.get(), who = sync.me();
   shell({ title: 'Ayarlar', body: `
     <section class="card"><h3>Oturum</h3>
-      <div class="row"><div><b>${esc(who.name)}</b><br><small class="muted">${esc(who.u)} · ${esc(who.roleText || who.role)}</small></div>
+      <div class="row"><div><b>${esc(who.name)}</b><br><small class="muted">${esc(who.u)} · ${esc(who.roleText || who.role)} · ${who.deptText ? esc(who.deptText) + ' bölümü' : 'bölüm atanmamış'}</small></div>
         <button class="ghost" id="logout">Çıkış yap</button></div>
       ${sync.isAdmin() ? '<a class="btn block" href="#/kullanicilar">👥 Kullanıcı yönetimi</a>' : ''}</section>
-    <section class="card"><button class="ghost block" id="pull">Parçaları buluttan al</button>
+    <section class="card"><h3>Veriler</h3><button class="ghost block" id="pull">Parçaları buluttan al</button>
       ${sync.isAdmin() ? `<button class="ghost block" id="share">Uygulama linkini paylaş</button>
       <small class="muted">Kişi linki açar, kendi kullanıcı adı ve şifresiyle girer. Telefonda Paylaş → "Ana Ekrana Ekle" ile uygulama gibi kullanılır.</small>` : ''}</section>
     ${sync.isAdmin() ? `<details class="card"><summary>Gelişmiş: Google bağlantı adresi</summary>${connectCard()}</details>` : ''}
-    <section class="card"><h3>Varsayılanlar (yeni raporlara otomatik)</h3><div class="grid2">
-      <label>Vardiya<input data-p="shift" value="${esc(p.shift || '')}"></label>
-      <label>Fikstür no<input data-p="fixtureNo" value="${esc(p.fixtureNo || '')}"></label></div>
-      <small class="muted">Operatör adı giriş yapan kullanıcıdan alınır.</small></section>` });
+    <section class="card"><h3>Varsayılanlar (yeni raporlara otomatik)</h3>
+      <label>Fikstür no<input data-p="fixtureNo" value="${esc(p.fixtureNo || '')}"></label>
+      <small class="muted">Ölçen adı giriş yapan kullanıcıdan, vardiya saatten alınır (07–15: 1, 15–23: 2, 23–07: 3).</small></section>` });
   if (sync.isAdmin()) bindConnect();
   app.querySelector('#logout').onclick = async () => {
     if (!confirm('Çıkış yapılsın mı? Gönderilmemiş raporlar telefonda kalır.')) return;
@@ -595,22 +758,30 @@ async function usersView() {
       <form id="nf"><div class="grid2">
         <label>Kullanıcı adı<input id="nu" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ör. ahmet.y" required></label>
         <label>Ad Soyad<input id="nn" required></label>
+        <label>Bölüm<select id="nd"><option value="kalite">Kalite</option><option value="uretim">Üretim</option><option value="">—</option></select></label>
         <label>Rol<select id="nr"><option value="kullanici">Kullanıcı</option><option value="yonetici">Yönetici</option></select></label>
-        <label>Şifre<span class="row"><input id="np" required minlength="6"><button type="button" class="ghost" id="gen">Üret</button></span></label></div>
+        <label class="span2">Şifre<span class="row"><input id="np" required minlength="6"><button type="button" class="ghost" id="gen">Üret</button></span></label></div>
         <button class="primary block" id="nb">Kullanıcı oluştur</button></form>
-      <small class="muted">Kullanıcı adı: Türkçe karakter ve boşluk olmadan (ör. ahmet.yilmaz). Şifre en az 6 karakter.</small></section>
+      <small class="muted">Kullanıcı adı: Türkçe karakter ve boşluk olmadan (ör. ahmet.yilmaz). Şifre en az 6 karakter.
+        Bölüm: Üretim onayını yalnızca Üretim, Kalite onayını yalnızca Kalite bölümündekiler verir.</small></section>
     <section class="card"><h3>Kullanıcılar</h3><div id="ul"><p class="muted">Yükleniyor…</p></div></section>` });
   const ul = app.querySelector('#ul');
   const draw = users => {
     ul.innerHTML = users.map(x => `<div class="urow ${x.active ? '' : 'off'}" data-u="${esc(x.u)}">
-      <div><b>${esc(x.name)}</b> ${x.role === 'yonetici' ? '<span class="chip sartli">Yönetici</span>' : ''} ${x.active ? '' : '<span class="chip nok">Kapalı</span>'}<br>
+      <div><b>${esc(x.name)}</b> ${x.deptText ? `<span class="chip ${x.dept}">${esc(x.deptText)}</span>` : ''} ${x.role === 'yonetici' ? '<span class="chip acc">Yönetici</span>' : ''} ${x.active ? '' : '<span class="chip nok">Kapalı</span>'}<br>
         <small class="muted">${esc(x.u)}${x.last ? ' · son giriş ' + esc(x.last) : ' · hiç girmedi'}</small></div>
-      <div class="uact"><button class="ghost" data-a="pw">Şifre ver</button>
+      <div class="uact"><select data-a="dept" aria-label="Bölüm">${[['', 'Bölüm: —'], ['uretim', 'Üretim'], ['kalite', 'Kalite']].map(([v, t]) => `<option value="${v}" ${v === (x.dept || '') ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <button class="ghost" data-a="pw">Şifre ver</button>
         <button class="ghost" data-a="role">${x.role === 'yonetici' ? 'Kullanıcı yap' : 'Yönetici yap'}</button>
         <button class="${x.active ? 'link danger' : 'ghost'}" data-a="act">${x.active ? 'Kapat' : 'Aç'}</button></div></div>`).join('') || '<p class="muted">Kullanıcı yok.</p>';
-    ul.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+    ul.querySelectorAll('select[data-a="dept"]').forEach(sel => sel.onchange = async () => {
+      const x = users.find(y => y.u === sel.closest('[data-u]').dataset.u);
+      try { draw(await sync.saveUser({ u: x.u, name: x.name, role: x.role, active: x.active, dept: sel.value })); toast('Bölüm kaydedildi', 'ok'); }
+      catch (e) { toast(e.message, 'nok'); }
+    });
+    ul.querySelectorAll('button[data-a]').forEach(b => b.onclick = async () => {
       const x = users.find(y => y.u === b.closest('[data-u]').dataset.u), a = b.dataset.a;
-      const base = { u: x.u, name: x.name, role: x.role, active: x.active };
+      const base = { u: x.u, name: x.name, role: x.role, active: x.active, dept: x.dept || '' };
       let upd;
       if (a === 'pw') {
         const pw = prompt(`${x.name} için yeni şifre (en az 6 karakter):`, genPass()); if (!pw) return;
@@ -627,7 +798,7 @@ async function usersView() {
   app.querySelector('#nf').onsubmit = async e => {
     e.preventDefault();
     const u = { u: app.querySelector('#nu').value.trim().toLowerCase(), name: app.querySelector('#nn').value.trim(),
-      role: app.querySelector('#nr').value, password: app.querySelector('#np').value, active: true };
+      role: app.querySelector('#nr').value, dept: app.querySelector('#nd').value, password: app.querySelector('#np').value, active: true };
     const b = app.querySelector('#nb'); b.disabled = true;
     try { draw(await sync.saveUser(u)); alert(`Kullanıcı oluşturuldu.\n\nKullanıcı adı: ${u.u}\nŞifre: ${u.password}\n\nBu bilgileri kişiye iletin.`); e.target.reset(); }
     catch (err) { toast(err.message, 'nok'); }
@@ -678,6 +849,10 @@ route();
 // Arka planda: buluttan parça çek, bekleyen raporları gönder
 async function background() {
   if (!sync.getUrl() || !sync.getAuth() || !navigator.onLine) return;
+  try { // yönetici bölümü değiştirdiyse
+    const before = sync.myDept(), u = await sync.refreshMe();
+    if (u && (u.dept || '') !== before && (!location.hash || location.hash === '#/')) home();
+  } catch { /* sessiz */ }
   try { if (await sync.pullParts()) { parts = await loadParts(); if (!location.hash || location.hash === '#/') home(); } } catch { /* sessiz */ }
   try { await sync.flushParts(); } catch { /* sonra */ }
   const n = await sync.flush(parts, { photos: !prefs.get().noPhotos });

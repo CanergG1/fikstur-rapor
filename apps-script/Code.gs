@@ -21,11 +21,12 @@
  */
 const ROOT_NAME = 'Fikstür Kontrol';
 const H_OLC = ['Rapor ID', 'Tarih', 'Vardiya', 'Parça No', 'Fikstür', 'Cam No', 'Cam ID', 'Nokta', 'Nokta Adı',
-  'Değer', 'Alt Sınır', 'Üst Sınır', 'Şartlı Alt', 'Şartlı Üst', 'Sonuç', 'Operatör', 'Refakat No', 'İş Emri', 'Mamul Kodu'];
+  'Değer', 'Alt Sınır', 'Üst Sınır', 'Şartlı Alt', 'Şartlı Üst', 'Sonuç', 'Operatör', 'Refakat No', 'İş Emri', 'Mamul Kodu', 'Üretim Sırası'];
 const H_RAP = ['Rapor ID', 'Tarih', 'Vardiya', 'Operatör', 'Fikstür', 'Parça No', 'Parça Adı', 'İş Emri', 'KD',
   'Mamul Kodu', 'Ölçülen Cam', 'Kabul', 'Şartlı', 'Red', 'Karar', 'Üretim Onay', 'Kalite Onay', 'Not', 'Fotoğraf Klasörü', 'Son Gönderim', 'Gönderen'];
-const H_USR = ['Kullanıcı adı', 'Ad Soyad', 'Rol', 'Aktif', 'Tuz', 'Şifre özeti', 'Oluşturan', 'Oluşturulma', 'Son giriş'];
+const H_USR = ['Kullanıcı adı', 'Ad Soyad', 'Rol', 'Aktif', 'Tuz', 'Şifre özeti', 'Oluşturan', 'Oluşturulma', 'Son giriş', 'Bölüm'];
 const ROLES = { yonetici: 'Yönetici', kullanici: 'Kullanıcı' };
+const DEPTS = { uretim: 'Üretim', kalite: 'Kalite' };
 const SESSION_DAYS = 30;
 
 function onOpen() {
@@ -57,7 +58,7 @@ function setup() {
   formula_(an.getRange('J3'), '=IFERROR(QUERY(Olcumler!A:S,"select D, H, count(J) where J is not null group by D, H pivot O label D \'Parça\', H \'Nokta\'",1),"")');
   an.getRange('E:G').setNumberFormat('0.00');
   root_(); sub_('Raporlar'); sub_('Parcalar'); users_();
-  const rh = rap.getRange(1, H_RAP.length); if (!rh.getValue()) rh.setValue(H_RAP[H_RAP.length - 1]).setFontWeight('bold').setBackground('#1f5bd8').setFontColor('#ffffff');
+  const rh = rap.getRange(1, H_RAP.length); if (!rh.getValue()) rh.setValue(H_RAP[H_RAP.length - 1]).setFontWeight('bold').setBackground('#e8590c').setFontColor('#ffffff');
   ['Sayfa1', 'Sheet1'].forEach(n => { const s = ss.getSheetByName(n); if (s && ss.getSheets().length > 1 && s.getLastRow() === 0) ss.deleteSheet(s); });
   // Not: alert() editörden çalıştırınca e-tablo sekmesinde "Tamam" bekleyip zaman aşımına uğruyordu; kaybolan bildirim kullanılıyor.
   ss.toast('Sayfalar ve Drive klasörleri hazır.', 'Kurulum tamam', 8);
@@ -73,7 +74,7 @@ function doGet(e) {
   return handle_(() => {
     const p = e.parameter || {};
     if (p.action === 'parts') { user_(p.token); return { ok: true, parts: listParts_(), deleted: deletedParts_() }; }
-    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 6, auth: true };
+    return { ok: true, name: SpreadsheetApp.getActive().getName(), version: 7, auth: true };
   });
 }
 function doPost(e) {
@@ -95,6 +96,7 @@ function doPost(e) {
       if (d.action === 'part') return savePart_(d.part);
       if (d.action === 'partDelete') { admin_(me); return deletePart_(d.partNo); }
       if (d.action === 'partImage') return savePartImage_(d.partNo, d.dataUrl);
+      if (d.action === 'approve') return approve_(d, me);
       throw new Error('Bilinmeyen işlem: ' + d.action);
     } finally { lock.releaseLock(); }
   });
@@ -120,9 +122,9 @@ function users_() { return sheet_('Kullanicilar', H_USR); }
 function readUsers_() {
   const sh = users_(), n = sh.getLastRow() - 1;
   return n > 0 ? sh.getRange(2, 1, n, H_USR.length).getValues().map((r, i) => ({ row: i + 2, u: norm_(r[0]), name: r[1], role: r[2],
-    active: r[3] === true || r[3] === 'EVET', salt: r[4], hash: r[5], by: r[6], at: r[7], last: r[8] })).filter(x => x.u) : [];
+    active: r[3] === true || r[3] === 'EVET', salt: r[4], hash: r[5], by: r[6], at: r[7], last: r[8], dept: DEPTS[r[9]] ? r[9] : '' })).filter(x => x.u) : [];
 }
-const pub_ = x => ({ u: x.u, name: x.name, role: x.role, roleText: ROLES[x.role] || x.role, active: x.active,
+const pub_ = x => ({ u: x.u, name: x.name, role: x.role, roleText: ROLES[x.role] || x.role, active: x.active, dept: x.dept || '', deptText: DEPTS[x.dept] || '',
   last: x.last ? Utilities.formatDate(new Date(x.last), Session.getScriptTimeZone(), 'dd.MM.yyyy HH:mm') : '' });
 
 function login_(u, p) {
@@ -167,15 +169,17 @@ function saveUser_(d, me) {
   if (d.password != null && d.password !== '' && String(d.password).length < 6) throw new Error('Şifre en az 6 karakter olmalı');
   const sh = users_(), all = readUsers_(), x = all.find(y => y.u === u);
   const active = d.active !== false;
+  const dept = DEPTS[d.dept] ? d.dept : '';
   const admins = all.filter(y => y.active && y.role === 'yonetici' && y.u !== u).length;
   if (x && x.role === 'yonetici' && x.active && (!active || role !== 'yonetici') && admins === 0) throw new Error('Son yönetici kapatılamaz veya rolü değiştirilemez');
   if (x && u === me.u && !active) throw new Error('Kendi hesabınızı kapatamazsınız');
   if (!x) {
     if (!d.password) throw new Error('Yeni kullanıcı için şifre gerekli');
     const salt = Utilities.getUuid();
-    sh.appendRow([u, String(d.name || u).trim(), role, active, salt, hash_(salt, String(d.password)), me.u, new Date(), '']);
+    sh.appendRow([u, String(d.name || u).trim(), role, active, salt, hash_(salt, String(d.password)), me.u, new Date(), '', dept]);
   } else {
     sh.getRange(x.row, 2, 1, 3).setValues([[String(d.name || x.name).trim(), role, active]]);
+    if (d.dept !== undefined) sh.getRange(x.row, 10).setValue(dept);
     if (d.password) { const salt = Utilities.getUuid(); sh.getRange(x.row, 5, 1, 2).setValues([[salt, hash_(salt, String(d.password))]]); }
     if (d.password || !active) dropSessions_(u);
   }
@@ -217,21 +221,67 @@ function saveReport_(d, me) {
   }
   if (d.rows.length) olc.getRange(olc.getLastRow() + 1, 1, d.rows.length, H_OLC.length).setValues(d.rows);
 
-  const c = r.card || {}, a = r.approvals || {}, n = r.counts || {};
+  const c = r.card || {}, n = r.counts || {};
   const tag = [r.date, c.isEmriNo || r.partNo, r.id.slice(-6)].join('_');
   const folder = child_(sub_('Raporlar'), tag);
-  const stamp = x => x && x.at ? `${x.name} (${Utilities.formatDate(new Date(x.at), Session.getScriptTimeZone(), 'dd.MM.yyyy HH:mm')})` : (x && x.name) || '';
+  // Onaylar sunucuda tutulur (onaylayan kendi telefonundan verir); rapor tekrar gönderilince silinmesin
+  const stored = readJson_(folder);
+  const a = mergeApprovals_(stored && stored.approvals, r.approvals);
+  if (d.full) d.full.approvals = a;
   const row = [r.id, r.date, r.shift, r.operator, r.fixtureNo, r.partNo, r.partName, c.isEmriNo, c.kdNo, c.mamulKodu,
-    n.measured, n.ok, n.sartli, n.nok, r.decision, stamp(a.uretim), stamp(a.kalite), r.note, folder.getUrl(), new Date(), me.name + ' (' + me.u + ')'];
+    n.measured, n.ok, n.sartli, n.nok, r.decision, stamp_(a.uretim), stamp_(a.kalite), r.note, folder.getUrl(), new Date(), me.name + ' (' + me.u + ')'];
   const rl = rap.getLastRow();
   const at = rl > 1 ? rap.getRange(2, 1, rl - 1, 1).getValues().findIndex(x => x[0] === r.id) : -1;
   if (at >= 0) rap.getRange(at + 2, 1, 1, row.length).setValues([row]); else rap.appendRow(row);
   // raporun tam hâli: diğer kullanıcılar uygulamada açabilsin
-  if (d.full) {
-    const it = folder.getFilesByName('rapor.json'), body = JSON.stringify(d.full);
-    if (it.hasNext()) it.next().setContent(body); else folder.createFile('rapor.json', body, 'application/json');
+  if (d.full) writeJson_(folder, d.full);
+  return { ok: true, rows: d.rows.length, folderId: folder.getId(), folderUrl: folder.getUrl(), full: !!d.full, approvals: a };
+}
+function readJson_(folder) {
+  const it = folder.getFilesByName('rapor.json');
+  if (!it.hasNext()) return null;
+  try { return JSON.parse(it.next().getBlob().getDataAsString()); } catch (e) { return null; }
+}
+function writeJson_(folder, obj) {
+  const it = folder.getFilesByName('rapor.json'), body = JSON.stringify(obj);
+  if (it.hasNext()) it.next().setContent(body); else folder.createFile('rapor.json', body, 'application/json');
+}
+// Sunucudaki onay (verilmiş ya da geri alınmış: by alanı var) telefondakinden önce gelir
+function mergeApprovals_(srv, cli) {
+  const out = {};
+  ['uretim', 'kalite'].forEach(k => {
+    const s = srv && srv[k], c = cli && cli[k];
+    out[k] = s && (s.at || s.by) ? s : (c || { name: '', at: '' });
+  });
+  return out;
+}
+const stamp_ = x => x && x.at ? `${x.name} (${Utilities.formatDate(new Date(x.at), Session.getScriptTimeZone(), 'dd.MM.yyyy HH:mm')})` : '';
+// Onay: yalnızca o bölümden kullanıcı (Üretim onayı → Üretim bölümü). undo: geri al.
+function approve_(d, me) {
+  const kind = String(d.kind);
+  if (!DEPTS[kind]) throw new Error('Geçersiz onay türü');
+  if (me.dept !== kind) throw new Error(DEPTS[kind] + ' onayını yalnızca ' + DEPTS[kind] + ' bölümündeki kullanıcı verebilir. Bölümünüz: ' + (me.deptText || 'atanmamış (yönetici atar)'));
+  const rap = sheet_('Raporlar', H_RAP), n = rap.getLastRow();
+  const ids = n > 1 ? rap.getRange(2, 1, n - 1, 1).getValues().map(x => String(x[0])) : [];
+  const i = ids.indexOf(String(d.id));
+  if (i < 0) throw new Error('Rapor bulunamadı (önce gönderilmeli)');
+  const row = rap.getRange(i + 2, 1, 1, H_RAP.length).getValues()[0];
+  const m = String(row[18] || '').match(/folders\/([-\w]+)/);
+  if (!m) throw new Error('Rapor klasörü yok');
+  const folder = DriveApp.getFolderById(m[1]), full = readJson_(folder);
+  if (!full) throw new Error('Rapor ayrıntısı yok: raporu yapan telefon raporu bir kez daha göndermeli');
+  full.approvals = mergeApprovals_(full.approvals, null);
+  const cur = full.approvals[kind];
+  if (d.undo) {
+    if (cur.u && cur.u !== me.u && me.role !== 'yonetici') throw new Error('Onayı yalnızca veren kişi geri alabilir');
+    full.approvals[kind] = { name: '', at: '', by: me.u };
+  } else {
+    if (cur.at) return { ok: true, approvals: full.approvals }; // zaten onaylı
+    full.approvals[kind] = { name: me.name, u: me.u, at: new Date().toISOString(), by: me.u };
   }
-  return { ok: true, rows: d.rows.length, folderId: folder.getId(), folderUrl: folder.getUrl(), full: !!d.full };
+  writeJson_(folder, full);
+  rap.getRange(i + 2, kind === 'uretim' ? 16 : 17).setValue(stamp_(full.approvals[kind]));
+  return { ok: true, approvals: full.approvals };
 }
 
 // Herkesin raporları (özet). d.partNo: yalnız o parça · d.date: yalnız o gün · d.limit
@@ -243,8 +293,11 @@ function listReports_(d) {
   let out = rap.getRange(2, 1, n - 1, H_RAP.length).getValues().filter(x => x[0]).map(x => ({
     id: String(x[0]), date: day(x[1]), shift: String(x[2]), operator: String(x[3]), fixtureNo: String(x[4]),
     partNo: String(x[5]), partName: String(x[6]), isEmri: String(x[7]), measured: +x[10] || 0, ok: +x[11] || 0,
-    sartli: +x[12] || 0, nok: +x[13] || 0, decision: String(x[14]), at: iso(x[19]), sender: String(x[20]) }));
+    sartli: +x[12] || 0, nok: +x[13] || 0, decision: String(x[14]), uretimOnay: String(x[15]), kaliteOnay: String(x[16]),
+    at: iso(x[19]), sender: String(x[20]) }));
   if (d.partNo) out = out.filter(r => r.partNo === String(d.partNo));
+  // onay bekleyenler: kararı verilmiş, o bölümün onayı yok
+  if (d.pending) out = out.filter(r => r.decision && r.decision !== 'Devam ediyor' && !r[d.pending === 'kalite' ? 'kaliteOnay' : 'uretimOnay']);
   if (d.date) out = out.filter(r => r.date === String(d.date));
   out.sort((a, b) => (b.date + b.at).localeCompare(a.date + a.at));
   return out.slice(0, Math.min(+d.limit || 200, 1000));
@@ -256,7 +309,7 @@ function getReport_(id) {
   if (!row) throw new Error('Rapor bulunamadı');
   const m = String(row[18] || '').match(/folders\/([-\w]+)/);
   let report = null;
-  if (m) { const it = DriveApp.getFolderById(m[1]).getFilesByName('rapor.json'); if (it.hasNext()) report = JSON.parse(it.next().getBlob().getDataAsString()); }
+  if (m) report = readJson_(DriveApp.getFolderById(m[1]));
   return { ok: true, report };
 }
 
@@ -306,8 +359,11 @@ function sheet_(name, headers) {
   const ss = SpreadsheetApp.getActive();
   const sh = ss.getSheetByName(name) || ss.insertSheet(name);
   if (sh.getLastRow() === 0) {
-    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#1f5bd8').setFontColor('#ffffff');
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#e8590c').setFontColor('#ffffff');
     sh.setFrozenRows(1);
+  } else { // sonradan eklenen sütunların başlığı (eski e-tablolar)
+    const last = sh.getRange(1, headers.length);
+    if (!last.getValue()) last.setValue(headers[headers.length - 1]).setFontWeight('bold').setBackground('#e8590c').setFontColor('#ffffff');
   }
   return sh;
 }

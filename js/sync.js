@@ -1,5 +1,6 @@
 // Google Apps Script bağlantısı (apps-script/Code.gs). Rapor → Sheets, fotoğraf → Drive, parçalar → Drive (paylaşım).
 // İstekler "simple request" (text/plain) olduğu için yanıt okunabilir: gönderim gerçekten doğrulanır.
+import { shiftOf, shiftSummary, shiftName } from './shifts.js';
 import { db, tomb } from './db.js';
 import { DEFAULT_URL } from './config.js';
 import { partTomb } from './parts.js';
@@ -81,8 +82,8 @@ export function buildRows(r, part) {
     const v = s.values[pt.id], st = statusOf(v, pt);
     if (st === 'empty') return;
     const L = limits(pt);
-    rows.push([r.id, r.date, r.shift, part.partNo, r.fixtureNo, i + 1, s.serial, pt.id, pt.label, Number(v),
-      L.lo, L.hi, L.clo, L.chi, STATUS_TEXT[st], r.operator, s.refakatNo || '', r.card?.isEmriNo || '', r.card?.mamulKodu || '']);
+    rows.push([r.id, r.date, shiftName(shiftOf(r, s)) || r.shift || '', part.partNo, r.fixtureNo, i + 1, s.serial, pt.id, pt.label, Number(v),
+      L.lo, L.hi, L.clo, L.chi, STATUS_TEXT[st], r.operator, s.refakatNo || '', r.card?.isEmriNo || '', r.card?.mamulKodu || '', s.sira ?? '']);
   }));
   return rows;
 }
@@ -94,7 +95,7 @@ export async function sendReport(r, part, { photos = true, onProgress = () => {}
     onProgress('Ölçümler gönderiliyor…');
     const c = reportCounts(r, part);
     const j = await post({ action: 'report', rows: buildRows(r, part), report: {
-      id: r.id, date: r.date, shift: r.shift, operator: r.operator, fixtureNo: r.fixtureNo,
+      id: r.id, date: r.date, shift: shiftSummary(r), operator: r.operator, fixtureNo: r.fixtureNo,
       partNo: part.partNo || r.partNo, partName: part.name || r.partNo, card: r.card,
       decision: r.decision || (r.completed ? '' : 'Devam ediyor'), note: r.note,
       approvals: r.approvals, counts: { measured: c.measured, ok: c.ok, sartli: c.sartli, nok: c.nok } },
@@ -112,6 +113,7 @@ export async function sendReport(r, part, { photos = true, onProgress = () => {}
       }
     }
     r.sync = { state: 'sent', at: new Date().toISOString(), folderUrl: j.folderUrl, rows: j.rows, full: !!j.full };
+    if (j.approvals) r.approvals = j.approvals; // başka telefondan verilmiş onaylar
     if (j.full) localStorage.setItem('srv-full', '1');
   } catch (e) {
     r.sync = { state: 'error', msg: e.message, at: new Date().toISOString() };
@@ -121,6 +123,7 @@ export async function sendReport(r, part, { photos = true, onProgress = () => {}
     await db.update('reports', r.id, cur => {
       if (r.sync.state === 'sent' && (cur.updatedAt || '') !== (r.updatedAt || '')) r.sync = { ...r.sync, state: 'changed' };
       cur.sync = r.sync;
+      if (r.sync.state !== 'error') cur.approvals = r.approvals;
     });
   }
   return r.sync;
@@ -222,3 +225,17 @@ export async function getCloudReport(id) {
   try { return (await post({ action: 'reportGet', id })).report; }
   catch (e) { throw new Error(/Bilinmeyen işlem/.test(e.message) ? OLD_CODE : e.message); }
 }
+
+// Onay: sunucu bölümü kontrol eder (Üretim onayı → yalnız Üretim bölümü)
+export async function approve(id, kind, undo = false) {
+  try { return (await post({ action: 'approve', id, kind, undo })).approvals; }
+  catch (e) { throw new Error(/Bilinmeyen işlem/.test(e.message) ? OLD_CODE : e.message); }
+}
+// Yönetici bölüm/rol değiştirdiyse oturumdaki bilgiyi tazele
+export async function refreshMe() {
+  const a = getAuth(); if (!a) return null;
+  const j = await post({ action: 'me' });
+  const cur = getAuth(); if (cur && j.user) setAuth({ ...cur, user: j.user });
+  return j.user;
+}
+export const myDept = () => me()?.dept || '';

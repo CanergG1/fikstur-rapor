@@ -66,18 +66,23 @@ async function router() {
 window.addEventListener('hashchange', router);
 
 function list() {
-  el.innerHTML = `<section class="card"><div class="row"><h2>Parçalar</h2><a class="btn" href="#yeni">+ Yeni ölçüm oluştur</a></div>
-    ${Object.values(parts).map(p => `<div class="row"><a href="#${encodeURIComponent(p.partNo)}"><b>${esc(p.name)}</b> <small>${esc(p.partNo)}</small></a>
-      <small>${p.points.length} nokta · ${p.approvedBy ? '✔ onaylı' : '<span class="warn">onaysız</span>'} · ${p.cloudAt && p.cloudAt >= (p.updatedAt || '') ? '☁️ Google\'da' : '⏳ Google\'a gönderilecek'}</small></div>`).join('') || '<p>Henüz parça yok.</p>'}
-    </section>
-    <section class="card"><label class="btn">Dosyadan parça yükle (.json)<input type="file" accept="application/json,.json" id="imp" hidden></label></section>`;
+  back('index.html');
+  el.innerHTML = `<a class="btn block big" href="#yeni">+ Yeni ölçüm oluştur</a>
+    <h2 class="sec">Parçalar</h2>
+    <div class="list">${Object.values(parts).map(p => `<a class="ritem" href="#${encodeURIComponent(p.partNo)}"><div><b>${esc(p.name)}</b>
+        <small class="muted">${esc(p.partNo)} · ${p.points.length} nokta · ${p.sampleCount || '?'} cam · ${p.cloudAt && p.cloudAt >= (p.updatedAt || '') ? '☁️ Google\'da' : '⏳ Google\'a gönderilecek'}</small></div>
+        <div class="chips">${p.approvedBy ? '<span class="chip ok">Onaylı</span>' : '<span class="chip sartli">Onaysız</span>'}</div></a>`).join('') || '<p class="empty">Henüz parça yok.</p>'}</div>
+    <label class="ghost block">Dosyadan parça yükle (.json)<input type="file" accept="application/json,.json" id="imp" hidden></label>`;
   el.querySelector('#imp').onchange = async e => {
     try { await importBundle(JSON.parse(await e.target.files[0].text())); }
     catch (err) { alert('Geçersiz dosya: ' + err.message); }
   };
 }
 
+// Üst çubuktaki geri oku: parça içindeyken parça listesine döner
+function back(href) { const a = document.querySelector('.top .back'); if (a) a.href = href; }
 function newForm() {
+  back('#');
   el.innerHTML = `<section class="card"><h2>Yeni ölçüm</h2>
     <label>Teknik resim no *<input id="no" required></label>
     <label>Mamul adı *<input id="name" placeholder="ör. Ön cam"></label>
@@ -89,7 +94,7 @@ function newForm() {
       <label class="choice"><b>Fotoğrafı olduğu gibi arka plan yap</b><small>Camın veya resmin fotoğrafı doğrudan kullanılır.</small><input id="img" type="file" accept="image/*" hidden></label>
       <button class="choice" id="blank"><b>Boş şablon</b><small>Basit bir cam şekli; noktaları üzerine koyarsınız.</small></button>
     </div>
-    <a href="#">Vazgeç</a></section>`;
+    <a class="ghost block" href="#">Vazgeç</a></section>`;
   const create = async how => {
     const partNo = el.querySelector('#no').value.trim(), name = el.querySelector('#name').value.trim();
     if (!partNo || !name) return alert('Parça no ve adı gerekli');
@@ -180,9 +185,11 @@ async function removePoint(id) {
 
 function render() {
   const sp = part.points.find(p => p.id === sel);
+  back('#');
   el.innerHTML = `
-    <section class="card"><div class="row"><a href="#">← Parçalar</a><b>${esc(part.name)}</b><small>${esc(part.partNo)}</small></div>
-      <div class="row">
+    <section class="card"><div class="phd"><div><b>${esc(part.name)}</b><small class="muted">${esc(part.partNo)}${part.customer ? ' · ' + esc(part.customer) : ''}</small></div>
+        <label class="cnt">Cam adedi<input id="cnt" type="number" inputmode="numeric" min="1" max="60" value="${part.sampleCount || 10}"></label></div>
+      <div class="row2">
         <button id="add" class="${addMode ? 'on' : ''}">${addMode ? '● Ekleme açık: görsele dokun' : '+ Nokta ekle'}</button>
         <button id="approve" class="primary">${part.approvedBy ? '✔ ' + esc(part.approvedBy) + ' ' + esc(part.approvedAt) : 'Nokta setini onayla'}</button>
       </div>
@@ -204,13 +211,13 @@ function render() {
     <section class="card scroll"><table class="grid"><thead><tr><th>No</th><th>Kabul</th><th>Şartlı</th><th aria-label="Sil"></th></tr></thead>
       <tbody>${part.points.map(p => `<tr data-sel="${p.id}" class="${p.id === sel ? 'selrow' : ''}"><td>${p.id}</td>
         <td>${p.tolMinus} / +${p.tolPlus}</td><td>${p.condMinus ?? '-'} / +${p.condPlus ?? '-'}</td><td class="delc"><button class="del" data-del="${p.id}" aria-label="Nokta ${p.id} sil">−</button></td></tr>`).join('')}</tbody></table></section>
-    <section class="card row">
+    <section class="card"><h3>Çizim</h3><div class="stack">
       ${canEdit() ? '<button id="retrace" class="primary">✏️ Çizimi düzenle</button>' : ''}
-      ${isPhotoBg() ? '<span class="rotbtns"><button id="rl" aria-label="Fotoğrafı sola döndür">⟲ Döndür</button><button id="rr" aria-label="Fotoğrafı sağa döndür">⟳ Döndür</button></span>' : ''}
+      ${isPhotoBg() ? '<div class="row2"><button id="rl" class="ghost" aria-label="Fotoğrafı sola döndür">⟲ Sola döndür</button><button id="rr" class="ghost" aria-label="Fotoğrafı sağa döndür">⟳ Sağa döndür</button></div>' : ''}
       <button id="trace" class="${canEdit() ? 'ghost' : 'primary'}">${canEdit() ? 'Yeniden çiz' : 'Teknik resimden çizim'}</button>
       <label class="ghost">Fotoğrafı arka plan yap<input id="img" type="file" accept="image/*" hidden></label>
-      <button id="dl">JSON indir (paylaş/yedek)</button>
-      <button class="link danger" id="del">Parçayı cihazdan sil</button></section>`;
+      <button id="dl" class="ghost">JSON indir (paylaş/yedek)</button></div>
+      <button class="link danger" id="del">Parçayı sil</button></section>`;
 
   el.querySelector('#dw').append(renderDrawing(part, {
     draggable: true, loupe: true, current: sel,
@@ -268,6 +275,10 @@ function render() {
     const f = e.target.files[0]; if (!f) return;
     if (part.points.length && !confirm('Noktalar görsele göre oransal kalır; yeni görselde yerlerini kontrol edin. Devam?')) return;
     const { _dir } = part; part.drawing = await imageToDrawing(f); part._dir = _dir; unapprove(); await persist('Görsel değişti'); render();
+  };
+  $('#cnt').onchange = async e => {
+    const n = Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)); e.target.value = n;
+    part.sampleCount = n; await persist(`Yeni raporlar ${n} camla açılacak`); render();
   };
   $('#dl').onclick = () => {
     const { _dir, _source, ...clean } = part;

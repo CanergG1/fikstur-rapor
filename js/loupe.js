@@ -14,7 +14,7 @@ export function createLoupe() {
       // mevcut noktalar (src pikselinde)
       for (const m of marks) {
         const [x, y] = at(m.x, m.y); if (x < -30 || y < -30 || x > 310 || y > 310) continue;
-        g.fillStyle = 'rgba(31,91,216,.85)'; g.beginPath(); g.arc(x, y, 16, 0, 7); g.fill();
+        g.fillStyle = 'rgba(232,89,12,.85)'; g.beginPath(); g.arc(x, y, 16, 0, 7); g.fill();
         if (m.label != null) { g.fillStyle = '#fff'; g.font = 'bold 18px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(m.label, x, y + 1); }
       }
       g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 2;
